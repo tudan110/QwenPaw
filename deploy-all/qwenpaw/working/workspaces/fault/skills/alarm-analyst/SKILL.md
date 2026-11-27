@@ -8,6 +8,8 @@ description: 面向单条活动告警、单个应用故障及用户直接咨询�
 
 # Alarm Analyst
 
+围绕单条活动告警完成根因分析与处置闭环。不是单纯的告警查询技能，也不是只输出诊断结论的模板。
+
 ## 执行通道路由
 
 先读取本轮系统提供的 **Skill execution routes**，按能力分别选择通道；下文 MCP 操作说明仅适用于该能力的 `mcp` 路由。
@@ -18,16 +20,22 @@ description: 面向单条活动告警、单个应用故障及用户直接咨询�
 - `blocked`：权限、审批或工具白名单限制，不得通过脚本或跨智能体绕过。可解析的鉴权、参数、业务错误及成功空结果均不自动回退。
 - 脚本缺失、依赖或凭据缺失时报告具体限制，不反向启用 MCP、不换身份。写操作已发送但结果不明时，不用脚本重复提交；通道切换不改变原有授权与通知规则。
 
-**生产脚本调用**：使用 `execute_shell_command`，`cwd` 单独填对应技能的实际绝对目录，`command` 只填一行 `python3 scripts/入口.py …`。不拼 `cd`、`&&`、管道、重定向或续行；每个查询单独调用。只用本文和对应技能列出的受管入口，不临时生成脚本。告警自动分析的受管脚本通过校验后无需逐次审批；脚本执行失败或被策略拒绝时记录原因，继续可用步骤。`SKILL_INTEGRITY_BLOCKED` 时停止尝试对应技能的脚本，保留原因码，其他有证据的步骤照常继续。
+**生产脚本调用**：使用 `execute_shell_command`，`cwd` 单独填对应技能的实际绝对目录，`command` 只填一行 `python3 scripts/入口.py …`。不拼 `cd`、`&&`、管道、重定向或续行；每个查询单独调用。只用本文和对应技能列出的受管入口，不临时生成脚本。告警自动分析的受管脚本通过校验后无需逐次审批；脚本执行失败或被策略拒绝时记录原因，继续可用步骤。收到 `SKILL_INTEGRITY_BLOCKED` 时，按下方「脚本缺失时的处理」区分调用错误与实际完整性阻断。
 
 | 步骤 | `cwd` 对应技能 | `command` 示例（以本轮实际参数为准） |
 |---|---|---|
 | CMDB 详情 | `zgops-cmdb` | `python3 scripts/cmdb_read.py fetch "/api/v0.1/ci/9796"`（9796 仅为示例 CI ID） |
 | 告警查询 | `real-alarm` | `python3 scripts/get_alarms.py --ci_id 9796 --page_num 1 --page_size 20`（按技能要求补齐本轮时间窗口） |
-| 指标定义/查询 | `alarm-analyst` | `python3 scripts/get_metric_definitions.py --metric-type "实际模型名" --res-id 9796` |
+| 指标定义/查询（脚本通道） | `alarm-analyst` | 唯一脚本 `get_metric_definitions.py` 同时查询指标定义和指标数据。只查定义时不传 `--res-id`；查询实时值时用 `python3 scripts/get_metric_definitions.py --metric-type "实际模型名" --res-id 9796`。不用另找数据脚本。 |
+| 历史指标（脚本通道） | `alarm-analyst` | 同一个 `get_metric_definitions.py`，加 `--query-type 1 --start-time "<开始时间>" --end-time "<结束时间>"`。 |
 | 知识库 | `alarm-analyst` | `python3 scripts/query_knowledge.py --query "物理机 CPU利用率超限 阈值告警"` |
 
-围绕单条活动告警完成根因分析与处置闭环。不是单纯的告警查询技能，也不是只输出诊断结论的模板。
+**指标脚本只有一个：** `scripts/get_metric_definitions.py`。指标定义、实时值、历史数据都用这个受管入口，靠参数区分。不存在 `get_metric_data.py`、`get_metric_data_batch.py` 等脚本变体；不要把接口名或内部函数名改写成脚本名，也不要用 `--help` 探测猜测的文件名。
+
+### 脚本缺失时的处理
+
+- 返回 `SKILL_INTEGRITY_BLOCKED: SCRIPT_MISSING` 时，先对照上面的受管入口表，核对本次 `command` 的脚本名与 `cwd`。如果用错了脚本名，且本轮路由允许脚本查询、参数已核实，就按表中正确入口补查一次。比如误用了 `get_metric_data.py` 查历史数据，应改用 `get_metric_definitions.py` 并带上历史查询参数。不要把第一次的调用错误当成正式脚本缺失，直接跳过指标分析。
+- 如果正确入口仍缺失，或返回 `UNDECLARED_CODE`、哈希不一致等其他完整性原因，停止该技能的脚本尝试，报告具体原因码和未取得的证据，继续其他可执行的分析步骤。不生成替代脚本，不换通道或身份绕过阻断。
 
 ## 加载与最终报告约定
 
@@ -391,12 +399,23 @@ python3 scripts/analyze_alarm_context.py --res-id "<CI_ID>" --alarm-title "<告�
 
 ### 指标分析
 
-指标路由为 `mcp` 时使用 MCP；为 `script` 时按既有指标脚本取得同样的定义与值：
+指标路由为 `mcp` 时按下面的步骤取数；为 `script` 时只使用上表的 `get_metric_definitions.py` 查定义和数据。
 
 1. 调用 `inspection__getMetricDefinitions(metricType=<模型名>)` 获取指标定义
 2. AI 从指标定义中筛选与告警相关的关键指标编码
 3. 调用 `inspection__getMetricData(mulRes=[{"resId":"<CI_ID>"}], queryKeys=["<编码列表>"], queryType="0")` 获取指标值
 4. AI 结合告警上下文判断哪些指标异常，在 `## 异常指标` 章节中以表格列出
+
+**历史指标按本轮通道调用：**
+
+- `mcp`：调用 `inspection__getMetricData`，传 `queryType="1"`、`startTime` 和 `endTime`，并使用本轮真实 CI ID 和指标编码；不要把接口名改写成脚本名。
+- `script`（或符合上文条件的只读回退）：`cwd` 指向 `alarm-analyst` 的实际目录，单独调用以下受管入口。`--metric-type` 填 CMDB 返回的模型名，不填指标编码。
+
+```bash
+python3 scripts/get_metric_definitions.py --metric-type "<CMDB 模型名>" --res-id "<CI_ID>" --query-type 1 --start-time "<开始时间>" --end-time "<结束时间>" --output json
+```
+
+脚本返回所选指标的统计值和最后采样值，不输出原始历史曲线。核对 `metricDataRequest` 是否确实发出了指标请求，以及 `metricDataResults` 是否有可用值；只拿到指标定义、有空值或缺少原始点时，如实说明，不能补画曲线。
 
 **异常指标识别**：不要列出所有指标，只列出判断为异常的指标，并附带简要异常说明。
 

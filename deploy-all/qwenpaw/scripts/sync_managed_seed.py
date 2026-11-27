@@ -66,6 +66,33 @@ SEED_MANIFEST_NAME = "seed-manifest.json"
 STATE_NAME = ".qwenpaw-managed-sync.json"
 SYNC_DIR_NAME = ".qwenpaw-managed-sync"
 PROTECTED_SKILL_PARTS = {"builtin_kb", "data"}
+PROFILE_LANGUAGE_START = b"<!-- zgpaw-profile-language:start -->"
+PROFILE_LANGUAGE_END = b"<!-- zgpaw-profile-language:end -->"
+# Removed in 864e9d14e. Older PVCs may still have the shipped copies even
+# after another seed sync has replaced the previous manifest state. Only
+# repository versions of these exact files qualify; local edits stay put.
+_ALARM_SCRIPT_ROOT = Path("workspaces/fault/skills/alarm-analyst/scripts")
+_RETIRED_ALARM_CODE_HASHES = {
+    _ALARM_SCRIPT_ROOT / "create_manual_workorder.py": {
+        "06fe2bc8c917a798e835a64b9a54089e9cee2d42fc96a79ee3e35b6e95814cd7",
+        "237f9a3cd7c5347bb78eda0e57e9e827bf62159bb8bf97db8a146125054e061d",
+        "33c412291ba96efebd369bac00c6afe46f06c681ca046441068f57a4fa6ace07",
+        "77548fe1ec10c4d99cabb51ab9fc2c7151879e68412153e78b7e986561e7603e",
+        "7af8256b9e5c247a3e1cc36534d114698654f1c013cbf982003066e677343a07",
+        "7b3689e0f35da78204529f534b9c2fca3f1ffd990b91cdf814f74c2078d4d06e",
+        "d742767f0bcd7b39584a9f557cb4032378d24636d63df125f18ca674aa60d752",
+        "f21cabf47365758f009a5b7fd635c7d9d334171bf41904141e1a5eb748fe7e3e",
+    },
+    _ALARM_SCRIPT_ROOT / "tests/test_create_manual_workorder.py": {
+        "1f77de5b2e19d94a2692351f42a47a9fc8b28c72f6883f1becfe6e5f545edd59",
+        "327b56e820fe3ac566a7f9c2b74d6be2f6671d3755553d5859526b1008c94897",
+        "33cf8a65950b8a311c6c80ea823c3f1d7337d22ab8018aa517bf092005d3e3ec",
+        "7884fe950f0be0122bf81371a5c172ac248a9b3042bcca097ae795169dc7ef1d",
+        "9e452b36bd6d3a0111240f618702d147352b924f14da5712130142a11155017a",
+        "adb053f6fa56f10b39e5973cb4c7fdcb6a51950f70aaf8e6b0f09ee85d487147",
+        "e7c3c3ad9e52ded3b6ff65aa58a6e699f314f33c5c1e1fcc42c291667cb5a0c5",
+    },
+}
 PRESERVED_SKILL_ENTRY_FIELDS = {
     "auto_update",
     "auto_update_synced_hash",
@@ -338,7 +365,13 @@ def _plan(
         target_file = _safe_child(target, str(relative))
         current_hash = _target_hash(target_file)
         action = "add" if current_hash is None else "update"
-        if current_hash == entry["sha256"]:
+        effective_hash = entry["sha256"]
+        if current_hash is not None and _is_workspace_profile(
+            relative, entry["kind"],
+        ):
+            profile = _merge_profile_language(source, target_file)
+            effective_hash = hashlib.sha256(profile).hexdigest()
+        if current_hash == effective_hash:
             action = "unchanged"
         actions.append(
             SyncAction(
@@ -372,7 +405,37 @@ def _plan(
         )
 
     actions.extend(_retired_skill_actions(manifest, target))
+    for relative in _RETIRED_ALARM_CODE_HASHES:
+        if str(relative) in manifest["managed_files"]:
+            continue
+        digest = _retired_alarm_code_hash(target, relative)
+        if digest is not None:
+            actions.append(
+                SyncAction(
+                    action="retire_file",
+                    kind="retired_alarm_code",
+                    path=str(relative),
+                    reason="removed_alarm_workorder_capability",
+                    target_hash=digest,
+                ),
+            )
     return actions
+
+
+def _retired_alarm_code_hash(target: Path, relative: Path) -> str | None:
+    candidate = target / relative
+    # Never follow a link inside the PVC, even one pointing to the same skill.
+    for part in (candidate, *candidate.parents):
+        if part == target:
+            break
+        if part.is_symlink():
+            return None
+    if not candidate.is_file():
+        return None
+    digest = _sha256(candidate)
+    if digest in _RETIRED_ALARM_CODE_HASHES[relative]:
+        return digest
+    return None
 
 
 def _retired_skill_actions(
@@ -491,6 +554,43 @@ def _restore_touched(
                 shutil.copytree(backup, path, symlinks=False)
             else:
                 shutil.copy2(backup, path)
+
+
+def _is_workspace_profile(relative: Path, kind: str) -> bool:
+    return (
+        kind == "workspace_file"
+        and len(relative.parts) == 3
+        and relative.parts[0] == "workspaces"
+        and relative.name == "PROFILE.md"
+    )
+
+
+def _profile_language_section(data: bytes) -> tuple[int, int] | None:
+    start = data.find(PROFILE_LANGUAGE_START)
+    if start < 0:
+        return None
+    end = data.find(PROFILE_LANGUAGE_END, start + len(PROFILE_LANGUAGE_START))
+    if end < 0:
+        return None
+    return start, end + len(PROFILE_LANGUAGE_END)
+
+
+def _merge_profile_language(source: Path, destination: Path) -> bytes:
+    seed = source.read_bytes()
+    seed_bounds = _profile_language_section(seed)
+    if not destination.is_file() or not seed_bounds:
+        return seed
+    start, end = seed_bounds
+    section = seed[start:end]
+    current = destination.read_bytes()
+    current_bounds = _profile_language_section(current)
+    if current_bounds:
+        start, end = current_bounds
+        return current[:start] + section + current[end:]
+    separator = b""
+    if current and not current.endswith(b"\n\n"):
+        separator = b"\n" if current.endswith(b"\n") else b"\n\n"
+    return current + separator + section + b"\n"
 
 
 def _copy_seed_file(source: Path, destination: Path) -> None:
@@ -782,6 +882,19 @@ def sync_managed_seed(
                 relative = _safe_relative(action.path)
                 if action.kind in {"skill_tree", "skill_manifest"}:
                     continue
+                if action.action == "retire_file":
+                    if _retired_alarm_code_hash(target, relative) != (
+                        action.target_hash
+                    ):
+                        raise ManagedSyncError(
+                            "Retired alarm code changed after planning: "
+                            f"{relative}"
+                        )
+                    destination = target / relative
+                    _backup_file(destination, target, backup_root)
+                    touched.append(destination)
+                    destination.unlink()
+                    continue
                 source = _safe_child(seed, str(relative))
                 destination = _safe_child(target, str(relative))
                 _backup_file(destination, target, backup_root)
@@ -789,6 +902,9 @@ def sync_managed_seed(
                 if action.kind == "agent_config":
                     merged = _merge_agent_config(source, destination)
                     _write_json_atomic(destination, merged)
+                elif _is_workspace_profile(relative, action.kind):
+                    profile = _merge_profile_language(source, destination)
+                    _write_bytes_atomic(destination, profile)
                 else:
                     _copy_seed_file(source, destination)
 

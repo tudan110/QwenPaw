@@ -156,15 +156,15 @@ description: inoe-ferry 工单技能：工单统计、待办/已办列表、工�
 
 ## 旧脚本回退路径
 
-在对应能力为 `script`，或 `mcp` 路由满足上文只读故障回退条件时，才执行以下命令。脚本自动从环境变量读取凭证（由设置页热加载），无需手动配置。
+在对应能力为 `script`，或 `mcp` 路由满足上文只读故障回退条件时，才执行以下查询。工具的 `cwd` 指向 `skills/order-workflow` 的绝对路径，每次只传一条命令。脚本自动读取平台配置的凭证。
+
+生产脚本仅提供只读回退；创建工单使用已授权的工单 MCP 入口。
 
 ```bash
-cd skills/order-workflow
 python3 scripts/order_workflow.py stats --output markdown
 python3 scripts/order_workflow.py todo-list --output markdown
 python3 scripts/order_workflow.py finished-list --output markdown
 python3 scripts/order_workflow.py detail --process-id <processId> --work-order-id <workOrderId> --output markdown
-python3 scripts/order_workflow.py create --payload-file /tmp/order_create_payload.json --output markdown
 ```
 
 脚本通道或回退时必须在过程说明中写明真实路由原因（如 `order-mcp-unavailable`）。

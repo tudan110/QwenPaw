@@ -1,6 +1,7 @@
 {
   "schema_version": 1,
   "builtin_language": "zh",
+  "seed_builtin_qa_profile": true,
   "default_builtin_skills": [
     "QA_source_index",
     "browser_cdp",

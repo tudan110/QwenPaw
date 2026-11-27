@@ -73,76 +73,62 @@ WEB_MONITOR_EXTRA_HEADERS={}
 对应能力为 `script` 时直接使用下方 `scripts/web_monitor.py`；`mcp` 路由仅在上文只读故障条件下允许一次回退。MCP 已经成功调用但返回可解析的业务错误、鉴权错误、参数错误或上游 4xx/5xx 时必须立即失败，不换参数、不自动重试、不回退脚本。
 ## 旧脚本回退路径
 
-在对应能力为 `script`，或 `mcp` 路由满足上文只读故障回退条件时，才允许执行以下脚本命令。
+在对应能力为 `script`，或 `mcp` 路由满足上文只读故障回退条件时，才允许执行以下脚本命令。工具的 `cwd` 指向 `skills/web-availability-monitor` 的绝对路径，每次只传一条命令。创建、更新和触发等操作仍按原有权限审批。
 
 查看可用性监测看板：
 
 ```bash
-cd skills/web-availability-monitor
 python3 scripts/web_monitor.py dashboard --output markdown
 ```
 
 查看监测任务列表：
 
 ```bash
-cd skills/web-availability-monitor
 python3 scripts/web_monitor.py list-monitors --limit 10 --output markdown
 ```
 
 查看某个监测任务详情：
 
 ```bash
-cd skills/web-availability-monitor
 python3 scripts/web_monitor.py detail --monitor-name "网易163门户" --output markdown
 ```
 
 查看某个监测任务最近执行：
 
 ```bash
-cd skills/web-availability-monitor
 python3 scripts/web_monitor.py runs --monitor-name "网易163门户" --limit 10 --output markdown
 ```
 
 查看单次运行详情：
 
 ```bash
-cd skills/web-availability-monitor
 python3 scripts/web_monitor.py run --run-id 0fbbffaa-0e8f-4c85-80da-a85366a0aa71 --output markdown
 ```
 
 手工触发一次监测：
 
 ```bash
-cd skills/web-availability-monitor
 python3 scripts/web_monitor.py trigger --monitor-name "网易163门户" --output markdown
 ```
 
 触发后等待结果：
 
 ```bash
-cd skills/web-availability-monitor
 python3 scripts/web_monitor.py trigger --monitor-name "网易163门户" --wait-seconds 90 --output markdown
 ```
 
-根据 URL 获取页面元素定位建议：
-
-```bash
-cd skills/web-availability-monitor
-python3 scripts/web_monitor.py selector-helper --url https://example.com --output markdown
-```
+页面元素定位建议使用已配置的 `web-check-app__suggestSelectors` 连接器，生产脚本无此入口。
 
 创建监测任务：
 
 ```bash
-cd skills/web-availability-monitor
-python3 scripts/web_monitor.py create --payload-file /tmp/web_monitor_create.json --publish --output markdown
+python3 scripts/web_monitor.py create --payload-file <当前工作区绝对路径>/artifacts/web_monitor_create.json --publish --output markdown
 ```
 
 更新监测任务：
 
 ```bash
-cd skills/web-availability-monitor
-python3 scripts/web_monitor.py update --monitor-name "网易163门户" --payload-file /tmp/web_monitor_update.json --output markdown
+python3 scripts/web_monitor.py update --monitor-name "网易163门户" --payload-file <当前工作区绝对路径>/artifacts/web_monitor_update.json --output markdown
 ```
 
 ## 载荷格式

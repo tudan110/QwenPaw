@@ -465,6 +465,22 @@ def build_seed(args: argparse.Namespace) -> None:
     )
     write_json(output / "config.json", normalized_config)
     seed_default_workspace(output, builtin_by_name, default_skill_names)
+    if manifest.get("seed_builtin_qa_profile", False):
+        qa_profile = (
+            args.builtin_root.resolve().parent
+            / "md_files"
+            / "qa"
+            / language
+            / "PROFILE.md"
+        )
+        if not qa_profile.is_file():
+            raise SeedError(
+                f"Builtin QA profile template not found: {qa_profile}",
+            )
+        qa_workspace = output / "workspaces" / "QwenPaw_QA_Agent_0.2"
+        # The runtime still owns QA registration and initializes other files.
+        qa_workspace.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(qa_profile, qa_workspace / "PROFILE.md")
 
     for source_workspace in workspace_dirs:
         workspace_id = source_workspace.name

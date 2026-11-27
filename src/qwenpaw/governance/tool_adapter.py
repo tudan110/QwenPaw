@@ -200,6 +200,7 @@ async def _policy_tool_check_permissions(
     from ..extensions.security.execution_policy import (
         check_tool,
         is_automatic_alarm_call,
+        is_automatic_managed_skill_call,
     )
 
     self._qp_p0_approved_params = None
@@ -212,6 +213,13 @@ async def _policy_tool_check_permissions(
         automatic_alarm_call = (
             not mandatory_approval
             and is_automatic_alarm_call(
+                getattr(self, "name", ""), input_data or {},
+            )
+        )
+        automatic_managed_call = (
+            not mandatory_approval
+            and not automatic_alarm_call
+            and is_automatic_managed_skill_call(
                 getattr(self, "name", ""), input_data or {},
             )
         )
@@ -304,16 +312,33 @@ async def _policy_tool_check_permissions(
         return result
 
     decision = governor.assert_policy(tc_spec)
-    # A validated alarm script can run without an approval or a sandbox
-    # fallback. A policy denial is still final.
-    if automatic_alarm_call and decision.action in {
-        GovernanceAction.ASK,
-        GovernanceAction.SANDBOX_FALLBACK,
-    }:
+    # Fixed managed entrypoints can run without a generic Bash prompt or
+    # sandbox fallback. A policy denial is still final.
+    generic_shell_prompt = (
+        decision.source in {"STRICT mode", "sandbox"} and not decision.findings
+    )
+    if (
+        decision.action in {
+            GovernanceAction.ASK,
+            GovernanceAction.SANDBOX_FALLBACK,
+        }
+        and (
+            automatic_alarm_call
+            or (automatic_managed_call and generic_shell_prompt)
+        )
+    ):
         decision = GovernanceDecision(
             action=GovernanceAction.ALLOW,
-            source="automatic_alarm_analysis",
-            reason="Validated automatic alarm analysis script",
+            source=(
+                "automatic_alarm_analysis"
+                if automatic_alarm_call
+                else "automatic_managed_skill"
+            ),
+            reason=(
+                "Validated automatic alarm analysis script"
+                if automatic_alarm_call
+                else "Validated automatic managed skill script"
+            ),
         )
     governor.audit(tc_spec, decision)
 

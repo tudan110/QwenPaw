@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import shlex
 import sys
 import unicodedata
@@ -30,7 +31,10 @@ from .skill_scripts import (
     approval_files,
     check_arguments,
     check_web_identifiers,
+    workspace_path,
 )
+
+logger = logging.getLogger(__name__)
 
 _READ_TOOLS = {
     "read_file",
@@ -46,35 +50,37 @@ _READ_TOOLS = {
     "view_image",
     "spawn_subagent",
 }
-_READ_SCRIPT_NAMES = {
-    "query_knowledge.py",
-    "get_alarms.py",
-    "analyze_alarms.py",
-    "analyze_alarm_context.py",
-    "get_metric_definitions.py",
-    "inspect_resource_metrics.py",
-    "find_project.py",
-    "n9e_log_query.py",
-    "n9e_log_aggregate.py",
-    "n9e_log_meta.py",
-    "n9e_log_hazard.py",
-    "n9e_log_cluster.py",
-    "n9e_log_drift.py",
-    "n9e_log_secscan.py",
-    "n9e_log_secrules.py",
-    "get_devices.py",
-    "analyze_devices.py",
-    "monitoring_overview.py",
-    "resource_insight.py",
-    "cmdb_read.py",
-    "app_topology.py",
-    "analyze_cmdb.py",
-    "inoe_cmdb_stats.py",
-    "order_workflow.py",
+
+# Bind automatic approval to the owning skill as well as the filename.
+_READ_SCRIPT_SKILLS = {
+    "query_knowledge.py": "alarm-analyst",
+    "get_alarms.py": "real-alarm",
+    "analyze_alarms.py": "real-alarm",
+    "analyze_alarm_context.py": "alarm-analyst",
+    "get_metric_definitions.py": "alarm-analyst",
+    "inspect_resource_metrics.py": "inspection-analyst",
+    "find_project.py": "zgops-cmdb",
+    "n9e_log_query.py": "nightingale-log",
+    "n9e_log_aggregate.py": "nightingale-log",
+    "n9e_log_meta.py": "nightingale-log",
+    "n9e_log_hazard.py": "log-hazard-detection",
+    "n9e_log_cluster.py": "log-hazard-detection",
+    "n9e_log_drift.py": "log-hazard-detection",
+    "n9e_log_secscan.py": "log-security-scan",
+    "n9e_log_secrules.py": "log-security-scan",
+    "get_devices.py": "device-list",
+    "analyze_devices.py": "device-list",
+    "monitoring_overview.py": "monitoring-overview-query",
+    "resource_insight.py": "resource-insight-query",
+    "cmdb_read.py": "zgops-cmdb",
+    "app_topology.py": "zgops-cmdb",
+    "analyze_cmdb.py": "zgops-cmdb",
+    "inoe_cmdb_stats.py": "zgops-cmdb",
+    "order_workflow.py": "order-workflow",
 }
 
-# Only the reviewed entrypoints used by automatic alarm analysis are exempt
-# from interactive Bash approval. The history summarizer has its own tool.
+# The fault workflow can reuse the corresponding scripts in the query
+# workspace. Report delivery remains specific to this workflow.
 _AUTOMATIC_ALARM_SCRIPTS = {
     "analyze_alarm_context.py": "alarm-analyst",
     "get_metric_definitions.py": "alarm-analyst",
@@ -224,7 +230,7 @@ def check_search(name: str, params: dict[str, Any]) -> None:
             raise PermissionError("搜索模式不能越过当前目录")
 
 
-def _approved_script(path: Path) -> bool:
+def _approved_script(path: Path, *, require_seed: bool = False) -> bool:
     check_path(str(path))
     if not path.is_file():
         _deny_script("SCRIPT_MISSING", path)
@@ -236,7 +242,7 @@ def _approved_script(path: Path) -> bool:
     if not isinstance(hashes, dict):
         raise ValueError("Script hash allowlist must be a JSON object")
     expected = hashes.get(str(path))
-    if expected is None:
+    if expected is None or require_seed:
         seed = Path(
             EnvVarLoader.get_str(
                 "QWENPAW_SKILL_SEED_PATH", "/app/share/qwenpaw-seed"
@@ -245,7 +251,10 @@ def _approved_script(path: Path) -> bool:
         manifest_path = seed / "seed-manifest.json"
         if not manifest_path.is_file():
             _deny_script("SEED_MANIFEST_MISSING", path)
-        if path.name not in _READ_SCRIPT_NAMES | SCRIPT_SKILLS.keys():
+        if (
+            path.name not in _READ_SCRIPT_SKILLS
+            and path.name not in SCRIPT_SKILLS
+        ):
             _deny_script("SCRIPT_NOT_ALLOWED", path)
         try:
             relative = str(path.relative_to(Path(WORKING_DIR).resolve()))
@@ -266,7 +275,14 @@ def _approved_script(path: Path) -> bool:
             Path(WORKING_DIR), manifest, str(skill_relative)
         )
         if not inspection["execution_ready"]:
-            reasons = sorted({item["code"] for item in inspection["blockers"]})
+            blockers = inspection["blockers"]
+            reasons = sorted({item["code"] for item in blockers})
+            logger.warning(
+                "Managed skill execution blocked: skill=%s entry=%s blockers=%r",
+                skill_relative,
+                path.name,
+                [(item["code"], item["path"]) for item in blockers],
+            )
             raise PermissionError(
                 f"SKILL_INTEGRITY_BLOCKED: {', '.join(reasons)}; "
                 f"skill={skill_relative}; "
@@ -291,9 +307,9 @@ def _approved_script(path: Path) -> bool:
             / "fault/skills/alarm-analyst/scripts/get_metric_definitions.py"
         )
         cmdb_helpers = path.parents[2] / "zgops-cmdb/scripts/cmdb_read.py"
-        if not _approved_script(metric_helpers) or not _approved_script(
-            cmdb_helpers
-        ):
+        if not _approved_script(
+            metric_helpers, require_seed=require_seed
+        ) or not _approved_script(cmdb_helpers, require_seed=require_seed):
             return False
     if (
         not isinstance(expected, str)
@@ -303,7 +319,9 @@ def _approved_script(path: Path) -> bool:
     return True
 
 
-def check_shell(command: str, cwd: Any = None) -> bool:
+def check_shell(
+    command: str, cwd: Any = None, *, require_seed: bool = False
+) -> bool:
     """Return True for actions requiring administrator approval."""
     if sys.platform == "win32" and any(char in command for char in ";|&<>%^!"):
         raise PermissionError("Windows 生产命令不允许 shell 元字符")
@@ -384,7 +402,7 @@ def check_shell(command: str, cwd: Any = None) -> bool:
         cwd or get_current_workspace_dir() or WORKING_DIR
     ).resolve()
     path = (directory / args[1]).resolve()
-    if not _approved_script(path):
+    if not _approved_script(path, require_seed=require_seed):
         raise PermissionError("脚本未在生产白名单中或完整性校验失败")
     if path.name in SCRIPT_SKILLS:
         workspace = Path(get_current_workspace_dir() or WORKING_DIR).resolve()
@@ -428,17 +446,30 @@ def check_shell(command: str, cwd: Any = None) -> bool:
     ):
         raise PermissionError("CMDB 脚本仅允许明确的只读子命令")
     for index, value in enumerate(args[2:], start=2):
-        if value.split("=", 1)[0] in {
-            "--rules-file",
-            "--file",
-            "--input-file",
-        }:
+        flag = value.split("=", 1)[0]
+        if (
+            require_seed
+            and path.name in {"n9e_log_secscan.py", "n9e_log_secrules.py"}
+            and flag.startswith("--")
+            and flag not in {"--", "--rules-file"}
+            and "--rules-file".startswith(flag)
+        ):
+            raise PermissionError("规则文件参数必须使用完整的 --rules-file")
+        if flag in {"--rules-file", "--file", "--input-file"}:
             file_value = (
                 value.split("=", 1)[1]
                 if "=" in value
                 else (args[index + 1] if index + 1 < len(args) else "")
             )
-            check_path(str(directory / file_value))
+            if require_seed:
+                workspace_path(
+                    file_value,
+                    directory,
+                    Path(get_current_workspace_dir() or WORKING_DIR),
+                    check_path,
+                )
+            else:
+                check_path(str(directory / file_value))
     return False
 
 
@@ -468,6 +499,42 @@ def is_automatic_alarm_call(name: str, params: dict[str, Any]) -> bool:
     # Keep the approval exemption tied to the exact executable and parameters
     # that would pass the production execution boundary.
     return not check_shell(command, directory)
+
+
+def is_automatic_managed_skill_call(name: str, params: dict[str, Any]) -> bool:
+    """Recognize fixed, non-approval entrypoints from the current seed workspace."""
+    if name != "execute_shell_command" or not enabled():
+        return False
+    context_dir = get_current_workspace_dir()
+    if context_dir is None:
+        return False
+    workspace = Path(context_dir).resolve()
+    if workspace.parent != Path(WORKING_DIR).resolve() / "workspaces":
+        return False
+    command = str(params.get("command", ""))
+    args = shlex.split(command)
+    if len(args) < 2:
+        return False
+    directory = Path(params.get("cwd") or workspace).resolve()
+    if not directory.is_relative_to(workspace):
+        return False
+    script = (directory / args[1]).resolve()
+    # The report delivery exception stays scoped to fault analysis.
+    if script.name == "send_analysis_report.py":
+        return False
+    skill = _READ_SCRIPT_SKILLS.get(script.name) or SCRIPT_SKILLS.get(
+        script.name
+    )
+    if skill is None or script != (
+        workspace / "skills" / skill / "scripts" / script.name
+    ):
+        return False
+    try:
+        # A per-file operator hash override is not enough for this exemption.
+        # Reuse the same argument contracts, including mandatory write approval.
+        return not check_shell(command, directory, require_seed=True)
+    except PermissionError:
+        return False
 
 
 def approval_binding(name: str, params: dict[str, Any]) -> dict[str, Any]:

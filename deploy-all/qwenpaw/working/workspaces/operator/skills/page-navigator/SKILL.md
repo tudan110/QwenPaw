@@ -41,10 +41,10 @@ description: 门户页面导航/跳转能力。【仅当用户明确表达"页�
 
 ## 用法
 
-唯一入口是 `scripts/find_page.py`,传入用户的原话或页面关键词:
+唯一入口是 `scripts/find_page.py`,传入用户的原话或页面关键词。
+工具的 `cwd` 指向 `skills/page-navigator` 的绝对路径，`command` 只传下面这一条：
 
 ```bash
-cd skills/page-navigator
 python3 scripts/find_page.py "巡检结果报表" --output agent
 ```
 

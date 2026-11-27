@@ -187,6 +187,8 @@ class ResourceGovernor:
                     f"sandbox unavailable "
                     f"({self._sandbox_capability.reason}), ask user"
                 ),
+                findings=decision.findings,
+                source=decision.source,
             )
 
         # compile sandbox config
