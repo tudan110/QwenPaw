@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 
 import aiofiles
 import aiofiles.os
+from agentscope.message import TextBlock
 
 if TYPE_CHECKING:
     from agentscope.message import Msg, ToolResultBlock
@@ -123,12 +124,20 @@ class QwenPawOffloader:
         if isinstance(output, list):
             parts = []
             for block in output:
-                if isinstance(block, dict) and block.get("type") == "text":
-                    parts.append(block.get("text", ""))
+                if isinstance(block, TextBlock):
+                    parts.append(block.text)
+                elif isinstance(block, dict) and block.get("type") == "text":
+                    text = block.get("text")
+                    if isinstance(text, str):
+                        parts.append(text)
             content = "\n".join(parts)
         else:
             content = str(output)
 
+        # AgentScope always prints the returned reference. Leave a readable
+        # explanation for results without text instead of a zero-byte file.
+        if not content.strip():
+            content = "[The offloaded tool result contains no readable text.]"
         async with aiofiles.open(filepath, mode="w", encoding="utf-8") as f:
             await f.write(content)
 

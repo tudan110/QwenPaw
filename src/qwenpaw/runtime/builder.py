@@ -332,6 +332,16 @@ class AgentBuilder:
             middlewares.append(scroll.cap_middleware)
 
         running_config = agent_config.running
+        context_config = self._build_context_config(agent_config)
+        agent_name = agent_config.name or "QwenPaw"
+        self._install_skill_viewer(
+            toolkit,
+            model,
+            agent_name,
+            running_config.light_context_config,
+            context_config.tool_result_limit,
+            use_scroll=scroll is not None,
+        )
 
         from ..loop.react_gates import (
             resolve_max_iterations,
@@ -340,7 +350,7 @@ class AgentBuilder:
         effective_max = resolve_max_iterations(running_config)
 
         agent = QwenPawAgent(
-            name=agent_config.name or "QwenPaw",
+            name=agent_name,
             model=model,
             system_prompt=sys_prompt,
             toolkit=toolkit,
@@ -351,7 +361,7 @@ class AgentBuilder:
             request_context=request_context,
             memory_manager=self._get_memory_manager(ctx),
             offloader=offloader,
-            context_config=self._build_context_config(agent_config),
+            context_config=context_config,
             context_manager=(
                 scroll.context_manager if scroll is not None else None
             ),
@@ -663,6 +673,37 @@ class AgentBuilder:
         if workspace is not None:
             return getattr(workspace, "memory_manager", None)
         return None
+
+    @staticmethod
+    def _install_skill_viewer(
+        toolkit: Any,
+        model: Any,
+        agent_name: str,
+        light_context: Any,
+        tool_result_limit: int,
+        *,
+        use_scroll: bool,
+    ) -> None:
+        """Budget the built-in viewer before SDK tool-result compression."""
+        from ..extensions.runtime.skill_viewer import PagedSkillViewer
+
+        pruning = light_context.tool_result_pruning_config
+        viewer = toolkit.builtin_skill_viewer
+        viewer.tool = PagedSkillViewer(
+            viewer.tool,
+            model,
+            agent_name=agent_name,
+            tool_result_limit=tool_result_limit,
+            max_bytes=min(
+                pruning.execution_layer_max_bytes,
+                pruning.pruning_recent_msg_max_bytes,
+            ),
+            scroll_token_cap=(
+                light_context.scroll_config.tool_output_token_cap
+                if use_scroll
+                else None
+            ),
+        )
 
     @staticmethod
     def _build_context_config(agent_config: Any) -> Any:
