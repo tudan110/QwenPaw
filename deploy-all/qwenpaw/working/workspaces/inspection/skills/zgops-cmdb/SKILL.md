@@ -17,6 +17,13 @@ description: 查询当前配置所指向的 CMDB 环境。用于模型、属性�
 
 仅面向当前配置所指向的 CMDB 环境。
 
+## 快速查询：列出资源模型及总数
+
+- `script` 路由（或满足上述规则的一次只读回退）：直接调用 `execute_shell_command`，`command` 为 `python3 scripts/cmdb_read.py inoe-stat types --output markdown`，`cwd` 指向当前工作区的 `skills/zgops-cmdb` 目录。命令直接返回去重后的完整模型清单、总数及实际分组统计。
+- `mcp` 路由：用 `cmdb-query__listCiTypes` 分页，以模型 ID 去重并与 `numfound` 核对。仅在用户要求分组时再调用 `cmdb-query__listCiTypeGroups`；不把「未分组」算成实际分组。
+- 清单默认只输出 ID、模型名和显示名。脚本路由下，用户明确要求完整清单含唯一键时，直接调用 `python3 scripts/cmdb_read.py inoe-stat types --include-unique-key --output markdown`（`cwd` 同上）；该命令从同一份模型目录返回 `unique_key`，缺失时标为「接口未返回」。不要逐个调用属性接口补全目录。MCP 路由仍使用已就绪的 MCP 工具；若目录响应不提供该字段，说明缺口。
+- 清单和总数齐全后直接答复。缓存读回为空时停止重复读取；如果仍缺数据，说明缺口。
+
 ## CMDB MCP 通道说明
 
 对应能力路由为 `mcp` 时使用 `cmdb-query` MCP Server。`mcp` 路由下必须直接调用以下 MCP Tools；不要自行使用 `curl`、`requests`、SSE 或 JSON-RPC，也不要为此编写额外 MCP 客户端。不要打开浏览器或使用 `browser_use` 等浏览器工具。
@@ -108,7 +115,7 @@ description: 查询当前配置所指向的 CMDB 环境。用于模型、属性�
 
 ## 输出风格
 
-- 模型列表：`ID / 名称 / 别名 / 唯一键` 表格
+- 模型列表：默认用 `ID / 模型名 / 显示名` 表格；明确要求时增加唯一键。
 - 单模型：关键字段和关键关系
 - 图表：ECharts，饼图用于分布占比，柱状图用于数量对比
 - 应用拓扑：从左到右树状图，根节点放应用；资源拓扑以实际资源为中心，保留上游到资源、资源到下游的真实方向，多父关系用 `graph`
@@ -124,14 +131,13 @@ description: 查询当前配置所指向的 CMDB 环境。用于模型、属性�
 在对应能力为 `script`，或 `mcp` 路由满足上文只读故障回退条件时，才执行以下命令。脚本自动从环境变量读取凭证（由设置页热加载）。
 
 ```bash
-python3 scripts/cmdb_read.py list-models
+python3 scripts/cmdb_read.py inoe-stat types --output markdown
 python3 scripts/cmdb_read.py fetch "/api/v0.1/ci/s?q=_type:<name>&page=1&count=100"
 python3 scripts/cmdb_read.py fetch "/api/v0.1/ci_relations/s?root_id=<ci_id>&level=1,2,3&count=10000&page=1"
 python3 scripts/cmdb_read.py fetch "/api/v0.1/ci_relations/s?root_id=<ci_id>&level=1,2,3&count=10000&page=1&reverse=1"
 python3 scripts/cmdb_read.py find-project <应用名>
 python3 scripts/cmdb_read.py app-topology <应用名>
 python3 scripts/cmdb_read.py analyze --mode summary --output markdown
-python3 scripts/cmdb_read.py inoe-stat types --output markdown
 python3 scripts/cmdb_read.py inoe-stat group --resource_type middleware --attr vendor --output markdown
 python3 scripts/cmdb_read.py inoe-stat child --type_id <模型ID> --type_kind model --output markdown
 python3 scripts/cmdb_read.py inoe-stat group-attr --type_id <模型ID> --type_kind model --attr vendor --output markdown

@@ -31,49 +31,10 @@ if str(SCRIPT_DIR) not in sys.path:
 
 from zgops_http import build_url, configure_bearer, create_session, request_with_fallback  # noqa: E402
 from cmdb_output import redact_output, run_cli, safe_print as print  # noqa: E402
+from inoe_cmdb_stats import load_model_directory  # noqa: E402
 
 ALLOWED_MODES = {"summary", "model-groups", "relation-types", "app-relations"}
 ALLOWED_OUTPUTS = {"json", "markdown", "markdown-echarts-only"}
-
-GROUP_MAP = {
-    "product": "业务",
-    "project": "业务",
-    "Department": "部门组织",
-    "users": "部门组织",
-    "operatingsystem": "操作系统",
-    "PhysicalMachine": "计算资源",
-    "vserver": "计算资源",
-    "RAM": "计算资源",
-    "harddisk": "计算资源",
-    "NIC": "计算资源",
-    "Host": "计算资源",
-    "Hypervisor": "计算资源",
-    "Storage": "数据存储",
-    "database": "数据存储",
-    "mysql": "数据存储",
-    "PostgreSQL": "数据存储",
-    "ipam_subnet": "IP地址管理",
-    "ipam_address": "IP地址管理",
-    "ipam_scope": "IP地址管理",
-    "networkdevice": "网络设备",
-    "port": "网络设备",
-    "link": "网络设备",
-    "redis": "中间件",
-    "Kafka": "中间件",
-    "elasticsearch": "中间件",
-    "nginx": "中间件",
-    "apache": "中间件",
-    "kubernetes": "容器",
-    "docker": "容器",
-    "dcim_region": "数据中心",
-    "dcim_idc": "数据中心",
-    "dcim_server_room": "数据中心",
-    "dcim_rack": "数据中心",
-    "datacenter": "数据中心",
-    "circuit": "数据中心",
-    "Contract": "Other",
-}
-
 
 def run_command(command: List[str], cwd: Path) -> str:
     result = subprocess.run(command, cwd=cwd, capture_output=True, text=True)
@@ -113,13 +74,6 @@ def summarize_groups(counter: Counter[str], total: int) -> List[Dict[str, Any]]:
     return groups
 
 
-def load_models(session: Any, base_url: str) -> List[Dict[str, Any]]:
-    payload = fetch_json("/api/v0.1/ci_types?per_page=200", session, base_url)
-    if payload["状态码"] != 200:
-        raise RuntimeError(f"获取模型列表失败：HTTP {payload['状态码']}")
-    return payload["响应体"]["ci_types"]
-
-
 def load_all_relations(session: Any, base_url: str) -> List[Dict[str, Any]]:
     payload = fetch_json("/api/v0.1/ci_type_relations?ci_type_id=3", session, base_url)
     if payload["状态码"] != 200:
@@ -134,23 +88,24 @@ def load_relation_types(session: Any, base_url: str) -> List[Dict[str, Any]]:
     return payload["响应体"]
 
 
-def build_model_group_summary(models: List[Dict[str, Any]]) -> Dict[str, Any]:
+def build_model_group_summary(directory: List[Dict[str, Any]]) -> Dict[str, Any]:
     rows: List[Dict[str, Any]] = []
     counter: Counter[str] = Counter()
-    for item in models:
-        group_name = GROUP_MAP.get(item["name"], "未分组")
-        counter[group_name] += 1
-        rows.append(
-            {
-                "模型名": item["name"],
-                "显示名": item["alias"],
-                "分组": group_name,
-                "唯一键": item["unique_key"],
-            }
-        )
+    for group in directory:
+        group_name = group["name"]
+        for item in group["children"]:
+            counter[group_name] += 1
+            rows.append(
+                {
+                    "模型名": item["name"],
+                    "显示名": item.get("alias"),
+                    "分组": group_name,
+                    "唯一键": item.get("unique_key"),
+                }
+            )
     return {
-        "total_models": len(models),
-        "groups": summarize_groups(counter, len(models)),
+        "total_models": len(rows),
+        "groups": summarize_groups(counter, len(rows)),
         "rows": rows,
     }
 
@@ -200,8 +155,8 @@ def build_app_relation_summary(relations: List[Dict[str, Any]]) -> Dict[str, Any
     }
 
 
-def build_summary(models: List[Dict[str, Any]], relations: List[Dict[str, Any]], relation_types: List[Dict[str, Any]]) -> Dict[str, Any]:
-    model_summary = build_model_group_summary(models)
+def build_summary(directory: List[Dict[str, Any]], relations: List[Dict[str, Any]], relation_types: List[Dict[str, Any]]) -> Dict[str, Any]:
+    model_summary = build_model_group_summary(directory)
     relation_summary = build_relation_type_summary(relations, relation_types)
     app_summary = build_app_relation_summary(relations)
     return {
@@ -399,16 +354,19 @@ def render_markdown(result: Dict[str, Any]) -> str:
 
 
 def analyze(mode: str, skill_root: Path, env: Dict[str, str]) -> Dict[str, Any]:
-    session = create_session()
-    configure_bearer(session, env["INOE_API_TOKEN"])
-    models = load_models(session, env["INOE_CMDB_API_BASE_URL"])
-    relations = load_all_relations(session, env["INOE_CMDB_API_BASE_URL"])
-    relation_types = load_relation_types(session, env["INOE_CMDB_API_BASE_URL"])
+    if mode == "model-groups":
+        directory = load_model_directory()
+        return {"code": 200, "mode": mode, "summary": build_model_group_summary(directory)}
+    with create_session() as session:
+        configure_bearer(session, env["INOE_API_TOKEN"])
+        base_url = env["INOE_CMDB_API_BASE_URL"]
+        relations = load_all_relations(session, base_url)
+        if mode in {"summary", "relation-types"}:
+            relation_types = load_relation_types(session, base_url)
 
     if mode == "summary":
-        return {"code": 200, "mode": mode, "summary": build_summary(models, relations, relation_types)}
-    if mode == "model-groups":
-        return {"code": 200, "mode": mode, "summary": build_model_group_summary(models)}
+        directory = load_model_directory()
+        return {"code": 200, "mode": mode, "summary": build_summary(directory, relations, relation_types)}
     if mode == "relation-types":
         return {"code": 200, "mode": mode, "summary": build_relation_type_summary(relations, relation_types)}
     return {"code": 200, "mode": mode, "summary": build_app_relation_summary(relations)}

@@ -79,10 +79,15 @@ def fetch_catalog_pages(
     request_json: Callable[[str], Any],
     path: str,
     keys: Iterable[str] = ("ci_types", "result", "types", "items"),
+    *,
+    verify_complete: bool = False,
 ) -> list[dict[str, Any]]:
     collected: dict[str, dict[str, Any]] = {}
     page = 1
+    confirmed_total: int | None = None
     while True:
+        if verify_complete and page > 1000:
+            raise CmdbContractError("Model catalog exceeds the pagination limit")
         payload = request_json(
             path + "?" + urlencode({"per_page": 200, "page": page})
         )
@@ -102,6 +107,10 @@ def fetch_catalog_pages(
         expected = (
             payload.get("numfound") if isinstance(payload, dict) else None
         )
+        if verify_complete and expected is None and isinstance(payload, dict):
+            nested = payload.get("data")
+            if isinstance(nested, dict):
+                expected = nested.get("numfound")
         if expected is not None:
             if isinstance(expected, (bool, float)):
                 raise CmdbContractError("Invalid numfound in model catalog")
@@ -115,7 +124,19 @@ def fetch_catalog_pages(
                 raise CmdbContractError(
                     "Invalid negative numfound in model catalog"
                 )
-        if expected is None or len(collected) >= expected:
+        if verify_complete:
+            if expected is not None:
+                if confirmed_total is not None and expected != confirmed_total:
+                    raise CmdbContractError("Model catalog total changed during pagination")
+                confirmed_total = expected
+            if confirmed_total is not None:
+                if len(collected) > confirmed_total:
+                    raise CmdbContractError("Model catalog exceeds the declared total")
+                if len(collected) == confirmed_total:
+                    return list(collected.values())
+            elif not rows:
+                return list(collected.values())
+        elif expected is None or len(collected) >= expected:
             return list(collected.values())
         if not rows:
             raise CmdbContractError("Model catalog pagination is incomplete")

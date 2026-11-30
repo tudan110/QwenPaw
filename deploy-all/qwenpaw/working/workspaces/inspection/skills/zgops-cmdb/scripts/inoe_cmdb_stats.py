@@ -264,7 +264,7 @@ def resource_match_tokens(resource_type: str | None) -> set[str]:
     return tokens
 
 
-def query_type_catalog() -> dict[str, Any]:
+def query_type_catalog(*, verify_complete: bool = False) -> dict[str, Any]:
     groups_payload = request_get(ci_type_groups_path(), {"need_other": "true"})
     groups = catalog_items(groups_payload, ("groups", "ci_type_groups", "ciTypeGroups"))
     def request_catalog(uri: str) -> dict[str, Any]:
@@ -273,7 +273,10 @@ def query_type_catalog() -> dict[str, Any]:
         return request_get(parsed.path, params)
 
     ci_types = fetch_catalog_pages(
-        request_catalog, ci_types_path(), ("ci_types", "ciTypes", "types", "result")
+        request_catalog,
+        ci_types_path(),
+        ("ci_types", "ciTypes", "types", "result"),
+        verify_complete=verify_complete,
     )
     return {
         "groups": groups,
@@ -356,34 +359,70 @@ def resolve_resource(
     }
 
 
-def query_types() -> dict[str, Any]:
+def load_model_directory() -> list[dict[str, Any]]:
+    """Join the full model catalog to the CMDB's group membership by ID."""
+    catalog = query_type_catalog(verify_complete=True)
+    models = {str(model["id"]): model for model in catalog["ci_types"]}
+    groups: dict[str, dict[str, Any]] = {}
+    ungrouped: dict[str, Any] = {"id": None, "name": "未分组", "kind": "group", "children": []}
+    membership: dict[str, str] = {}
+    for group in catalog["groups"]:
+        group_id = group.get("id")
+        if group_id in (None, "", "-"):
+            # need_other=true can include a pseudo-group. Derive ungrouped
+            # membership from the full catalog instead of counting this row.
+            continue
+        key = str(group_id)
+        name = group.get("name") or group.get("alias")
+        if key in groups or not name:
+            raise CmdbContractError("CMDB returned an invalid or duplicate model group")
+        groups[key] = {"id": group_id, "name": name, "kind": "group", "children": []}
+        children = group.get("ci_types")
+        for child in catalog_items([] if children is None else children, ()):
+            identity = str(child.get("id"))
+            if identity not in models:
+                raise CmdbContractError(f"Model {identity} is absent from the model catalog")
+            if membership.setdefault(identity, key) != key:
+                raise CmdbContractError(f"Model {identity} belongs to multiple groups")
+
+    for identity, model in models.items():
+        if not model.get("name"):
+            raise CmdbContractError(f"Model {identity} has no name")
+        group = groups[membership[identity]] if identity in membership else ungrouped
+        group["children"].append(model)
+    return [*groups.values(), ungrouped]
+
+
+def query_types(*, include_unique_key: bool = False) -> dict[str, Any]:
     try:
-        catalog = query_type_catalog()
+        directory = load_model_directory()
     except (CmdbContractError, ValueError) as error:
         return make_error(getattr(error, "code", 400), str(error))
-    rows: list[dict[str, Any]] = []
-    for group in catalog["groups"]:
-        children = [
-            {
-                "id": child.get("id"),
-                "name": child.get("name"),
-                "alias": child.get("alias"),
-            }
-            for child in group.get("ci_types", []) or []
-            if isinstance(child, dict)
-        ]
-        rows.append({
-            "id": group.get("id"),
-            "name": group.get("name") or group.get("alias"),
-            "kind": "group",
-            "children": children,
-        })
+    groups = [row for row in directory if row["id"] is not None]
+    grouped = sum(len(row["children"]) for row in groups)
+    ungrouped = len(directory[-1]["children"])
+    fields = ("id", "name", "alias")
+    if include_unique_key:
+        fields += ("unique_key",)
     return {
         "code": 200,
         "msg": "操作成功",
-        "data": rows,
+        "data": [
+            {**row, "children": [
+                {key: item.get(key) for key in fields}
+                for item in row["children"]
+            ]}
+            for row in directory if row["id"] is not None or row["children"]
+        ],
+        "summary": {
+            "total_models": grouped + ungrouped,
+            "group_count": len(groups),
+            "grouped_models": grouped,
+            "ungrouped_models": ungrouped,
+        },
         "_query": {
             "stat": "types",
+            **({"include_unique_key": True} if include_unique_key else {}),
             "path": ci_type_groups_path(),
             "types_path": ci_types_path(),
         },
@@ -595,29 +634,41 @@ def render_markdown(payload: dict[str, Any]) -> str:
 
 
 def render_types_markdown(payload: dict[str, Any]) -> str:
-    rows = rows_from_payload(payload)
+    def cell(value: Any) -> str:
+        return " ".join(value_text(value).split()).replace("|", r"\|")
+
+    include_unique_key = (payload.get("_query") or {}).get("include_unique_key", False)
+    headers = ["ID", "模型名", "显示名"]
+    if include_unique_key:
+        headers.append("唯一键")
+    table_header = "| " + " | ".join(headers) + " |"
+    table_separator = "| " + " | ".join(["---"] * len(headers)) + " |"
+    summary = payload["summary"]
     lines = [
-        "# CMDB 资源类型目录",
+        "# CMDB 资源模型目录",
         "",
-        f"- 分组接口：`{(payload.get('_query') or {}).get('path')}`",
-        f"- 分组数量：{len(rows)}",
-        "",
-        "| 分组ID | 分组名称 | 子模型 |",
-        "| --- | --- | --- |",
+        f"模型总数：{summary['total_models']}；实际分组：{summary['group_count']}；"
+        f"已分组：{summary['grouped_models']}；未分组：{summary['ungrouped_models']}。",
     ]
-    for row in rows:
-        children = row.get("children") or []
-        child_text = "、".join(
-            f"{child.get('alias') or child.get('name')}({child.get('id')})"
-            for child in children
-            if isinstance(child, dict)
-        )
-        lines.append(f"| {value_text(row.get('id'))} | {value_text(row.get('name'))} | {child_text or '-'} |")
-    query = payload.get("_query") or {}
-    errors = [query.get("groups_error"), query.get("types_error")]
-    errors = [str(error) for error in errors if error]
-    if errors:
-        lines.extend(["", "元数据查询提示：" + "；".join(errors)])
+    for group in rows_from_payload(payload):
+        children = group["children"]
+        if not children:
+            continue
+        lines.extend([
+            "", f"### {cell(group['name'])}（{len(children)}）", "",
+            table_header, table_separator,
+        ])
+        for model in children:
+            values = [cell(model[key]) for key in ("id", "name", "alias")]
+            if include_unique_key:
+                unique_key = model.get("unique_key")
+                if unique_key is None or (
+                    isinstance(unique_key, str) and not unique_key.strip()
+                ):
+                    values.append("接口未返回")
+                else:
+                    values.append(cell(unique_key))
+            lines.append("| " + " | ".join(values) + " |")
     return "\n".join(lines)
 
 
@@ -629,14 +680,21 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--type_kind", choices=["group", "model"], help="明确 ID 是模型分组还是具体模型，避免同号歧义")
     parser.add_argument("--attr", help="分组字段，例如 vendor/制造商/厂商/db_type/os_type/dev_class")
     parser.add_argument("--no_dynamic_type", action="store_true", help="仅使用明确的 --type_id/--type_kind，不使用固定 ID 映射")
+    parser.add_argument(
+        "--include-unique-key", action="store_true",
+        help="仅用于 types：从完整模型目录输出唯一键",
+    )
     parser.add_argument("--output", choices=["json", "markdown"], default="markdown")
     return parser
 
 
 def main() -> int:
-    args = build_parser().parse_args()
+    parser = build_parser()
+    args = parser.parse_args()
+    if args.include_unique_key and args.stat != "types":
+        parser.error("--include-unique-key 仅用于 types")
     if args.stat == "types":
-        payload = query_types()
+        payload = query_types(include_unique_key=args.include_unique_key)
     else:
         payload = query_stat(
             args.stat,
