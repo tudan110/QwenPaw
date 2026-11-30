@@ -172,6 +172,7 @@ def _register_builtin_tools(r: ToolRegistry) -> None:
         ("DelegateExternalAgent", "runner"),
         ("MemorySearch", ""),
         ("SummarizeAlarmMetricHistory", ""),
+        ("AppendAlarmDailyNote", ""),
     ]:
         r.register(name, "internal", param)
 

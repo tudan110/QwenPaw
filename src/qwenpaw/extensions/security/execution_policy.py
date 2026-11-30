@@ -99,6 +99,7 @@ _ARTIFACT_TOOLS = {
     "export_report",
     "process_office_document",
     "write_skill_context",
+    "append_alarm_daily_note",
 }
 
 

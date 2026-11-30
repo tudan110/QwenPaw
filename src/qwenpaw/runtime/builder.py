@@ -294,6 +294,24 @@ class AgentBuilder:
                     self._wrap_tool(tool, agent_id, request_context, governor),
                 )
 
+        if (
+            governor is not None
+            and agent_id == "fault"
+            and workspace_dir
+            and "alarm-analyst" in effective_skills
+        ):
+            from ..extensions.runtime.alarm_daily_note import (
+                is_fault_workspace,
+                make_alarm_daily_note_tool,
+            )
+
+            fault_workspace = Path(workspace_dir)
+            if is_fault_workspace(fault_workspace):
+                tool = make_alarm_daily_note_tool(fault_workspace)
+                extra_tools.append(
+                    self._wrap_tool(tool, agent_id, request_context, governor),
+                )
+
         toolkit = await self.build_toolkit(
             agent_config,
             agent_id=agent_id,
