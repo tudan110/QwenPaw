@@ -1,0 +1,211 @@
+# MCP Server「resource」工具源文件（由 81 导出转换，2026-11-27）。
+# 改这里，再跑 ../render.py；不要去 Higress 控制台手改。维护规范见 MAINTAINING.md。
+server:
+  name: resource
+  description: 资源
+tools:
+- args: []
+  description: 查询数据库资源状态总览
+  name: getDatabaseResourceStatusOverview
+  requestTemplate:
+    method: GET
+    url: '{{platform}}/resource/database/resource/status/overview'
+  responseTemplate:
+    prependBody: '# API Response Information
+
+
+      Below is the response from an API call. To help you understand the data, I''ve provided:
+
+
+      1. A detailed description of all fields in the response structure
+
+      2. The complete API response
+
+
+      ## Response Structure
+
+
+      > Content-Type: application/json
+
+
+
+      ## Original Response
+
+
+      '
+  x-zhiguan:
+    menus:
+    - 监控中心
+    external: true
+    owner: inoe-web（inoe-web-res）
+    write: false
+- args:
+  - description: ''
+    name: orderCode
+    position: body
+    required: true
+    type: string
+  - description: ''
+    name: topNum
+    position: body
+    required: true
+    type: integer
+  - description: ''
+    name: type
+    position: body
+    required: true
+    type: string
+  description: 查询页面性能 Top 数据
+  name: getTopMetricData
+  requestTemplate:
+    headers:
+    - key: Content-Type
+      value: application/json
+    method: POST
+    url: '{{platform}}/resource/pm/TopMetricDataNew'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 监控中心
+    external: true
+    owner: inoe-web（inoe-web-res）
+    write: false
+- args:
+  - description: ''
+    name: orderKey
+    position: body
+    required: true
+    type: string
+  - description: ''
+    name: topNum
+    position: body
+    required: true
+    type: integer
+  - description: 可选资源类型
+    name: type
+    position: body
+    type: string
+  description: 查询资源性能 Top 数据
+  name: getTopResourceMetricData
+  requestTemplate:
+    headers:
+    - key: Content-Type
+      value: application/json
+    method: POST
+    url: '{{platform}}/resource/resource/performance/topResMetricData'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 监控中心
+    external: true
+    owner: inoe-web（inoe-web-res）
+    write: false
+- args:
+  - description: 可选关键词
+    name: keyWord
+    position: body
+    type: string
+  - description: ''
+    name: pageNum
+    position: query
+    type: integer
+  - description: ''
+    name: pageNum
+    position: body
+    type: integer
+  - description: ''
+    name: pageSize
+    position: query
+    type: integer
+  - description: ''
+    name: pageSize
+    position: body
+    type: integer
+  description: 查询数据库性能指标分页
+  name: queryDatabasePerformanceMetrics
+  requestTemplate:
+    headers:
+    - key: Content-Type
+      value: application/json
+    method: POST
+    url: '{{platform}}/resource/database/performance/metric/page'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 监控中心
+    external: true
+    owner: inoe-web（inoe-web-res）
+    write: false
+- args:
+  - description: ''
+    name: alarmClassType
+    position: query
+    type: integer
+  - description: ''
+    name: alarmSeverity
+    position: query
+    type: integer
+  - description: ''
+    name: type
+    position: query
+    type: integer
+  description: 查询告警对象 Top 统计
+  name: queryAlarmResourceTop
+  requestTemplate:
+    method: GET
+    url: '{{platform}}/resource/alarm/statistics/statResTop'
+  responseTemplate:
+    prependBody: '# API Response Information
+
+
+      Below is the response from an API call. To help you understand the data, I''ve provided:
+
+
+      1. A detailed description of all fields in the response structure
+
+      2. The complete API response
+
+
+      ## Response Structure
+
+
+      > Content-Type: application/json
+
+
+
+      ## Original Response
+
+
+      '
+  x-zhiguan:
+    menus:
+    - 监控中心
+    external: true
+    owner: inoe-web（inoe-web-res）
+    write: false
+- args: []
+  description: 查询资产总览
+  name: queryAssetOverview
+  requestTemplate:
+    method: GET
+    url: '{{platform}}/resource/monitor/overview/asset/overview'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 监控中心
+    external: true
+    owner: inoe-web（inoe-web-res）
+    write: false
+- args: []
+  description: 查询监控总览拓扑
+  name: queryMonitoringTopology
+  requestTemplate:
+    method: GET
+    url: '{{platform}}/resource/monitor/overview/topology'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 监控中心
+    external: true
+    owner: inoe-web（inoe-web-res）
+    write: false

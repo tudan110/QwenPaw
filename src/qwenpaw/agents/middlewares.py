@@ -621,7 +621,12 @@ class ToolResultPruningMiddleware(MiddlewareBase):
         saved_path: str | None = None
         if self._tool_results_dir:
             try:
-                tool_result_dir = Path(self._tool_results_dir)
+                from .offloader import _owner_tool_results_dir
+
+                # 按人分子目录：多人共用一个工作区时，不能读到别人的落盘结果（M-06）。
+                tool_result_dir = Path(
+                    _owner_tool_results_dir(self._tool_results_dir),
+                )
                 tool_result_dir.mkdir(parents=True, exist_ok=True)
                 fp = tool_result_dir / f"{uuid.uuid4().hex}.txt"
                 fp.write_text(content, encoding=encoding)

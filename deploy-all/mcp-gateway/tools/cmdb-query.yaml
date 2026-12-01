@@ -1,0 +1,360 @@
+# MCP Server「cmdb-query」工具源文件（由 81 导出转换，2026-11-27）。
+# 改这里，再跑 ../render.py；不要去 Higress 控制台手改。维护规范见 MAINTAINING.md。
+server:
+  name: cmdb-query
+  description: cmdb 查询类工具
+tools:
+- args: []
+  description: CMDB 登录 - 认证字段和返回的会话 token 由 CMDB 服务定义；不要把密码写入 MCP tool。
+  name: cmdbLogin
+  requestTemplate:
+    headers:
+    - key: Content-Type
+      value: application/json
+    method: POST
+    url: '{{platform}}/cmdb/api/v1/acl/login'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 资产中心
+    external: false
+    owner: inoe-cmdb
+    write: true
+- args:
+  - description: CI 类型 ID
+    name: type
+    position: query
+    required: true
+    type: integer
+  description: CI 子类型统计
+  name: countChildCi
+  requestTemplate:
+    method: GET
+    url: '{{platform}}/cmdb/api/v0.1/ci/count/child'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 资产中心
+    external: true
+    owner: inoe-cmdb
+    write: false
+- args:
+  - description: CI 类型 ID
+    name: type
+    position: query
+    required: true
+    type: integer
+  - description: CI 属性 ID
+    name: attr
+    position: query
+    required: true
+    type: integer
+  description: CI 子类型分组统计
+  name: countChildCiByGroup
+  requestTemplate:
+    method: GET
+    url: '{{platform}}/cmdb/api/v0.1/ci/count/child/group'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 资产中心
+    external: true
+    owner: inoe-cmdb
+    write: false
+- args:
+  - description: CI 类型分组 ID
+    name: type
+    position: query
+    required: true
+    type: integer
+  description: CI 数量统计
+  name: countCi
+  requestTemplate:
+    method: GET
+    url: '{{platform}}/cmdb/api/v0.1/ci/count'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 资产中心
+    external: true
+    owner: inoe-cmdb
+    write: false
+- args:
+  - description: CI 类型 ID
+    name: type
+    position: query
+    required: true
+    type: integer
+  - description: CI 属性 ID
+    name: attr
+    position: query
+    required: true
+    type: integer
+  description: CI 属性分组统计
+  name: countCiByAttribute
+  requestTemplate:
+    method: GET
+    url: '{{platform}}/cmdb/api/v0.1/ci/count/group/attr'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 资产中心
+    external: true
+    owner: inoe-cmdb
+    write: false
+- args:
+  - description: CI 类型 ID
+    name: type
+    position: query
+    required: true
+    type: integer
+  description: CI 分组统计
+  name: countCiByGroup
+  requestTemplate:
+    method: GET
+    url: '{{platform}}/cmdb/api/v0.1/ci/count/group'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 资产中心
+    external: true
+    owner: inoe-cmdb
+    write: false
+- args:
+  - description: ''
+    name: id
+    position: path
+    required: true
+    type: string
+  description: 查询 CI 实例详情
+  name: getCiInstance
+  requestTemplate:
+    method: GET
+    url: '{{platform}}/cmdb/api/v0.1/ci/{id}'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 资产中心
+    external: true
+    owner: inoe-cmdb
+    write: false
+- args:
+  - description: ''
+    name: count
+    position: query
+    type: integer
+  - description: ''
+    name: level
+    position: query
+    type: integer
+  - description: ''
+    name: reverse
+    position: query
+    type: integer
+  - description: ''
+    name: root_id
+    position: query
+    required: true
+    type: string
+  description: 查询 CI 关系拓扑
+  name: getCiRelations
+  requestTemplate:
+    method: GET
+    url: '{{platform}}/cmdb/api/v0.1/ci_relations/s'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 资产中心
+    external: true
+    owner: inoe-cmdb
+    write: false
+- args:
+  - description: ''
+    name: id
+    position: path
+    required: true
+    type: string
+  description: 查询 CI 类型属性
+  name: getCiTypeAttributes
+  requestTemplate:
+    method: GET
+    url: '{{platform}}/cmdb/api/v0.1/ci_types/{id}/attributes'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 资产中心
+    external: true
+    owner: inoe-cmdb
+    write: false
+- args: []
+  description: 查询当前 CMDB 用户信息
+  name: getCmdbUserInfo
+  requestTemplate:
+    method: GET
+    url: '{{platform}}/cmdb/api/v1/acl/users/info'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 资产中心
+    external: true
+    owner: inoe-cmdb
+    write: false
+- args: []
+  description: CMDB 类型分组
+  name: listCiTypeGroups
+  requestTemplate:
+    method: GET
+    url: '{{platform}}/cmdb/api/v0.1/ci_types/groups'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 资产中心
+    external: true
+    owner: inoe-cmdb
+    write: false
+- args:
+  - description: ''
+    name: ci_type_id
+    position: query
+    type: string
+  description: 查询 CI 类型关系
+  name: listCiTypeRelations
+  requestTemplate:
+    method: GET
+    url: '{{platform}}/cmdb/api/v0.1/ci_type_relations'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 资产中心
+    external: true
+    owner: inoe-cmdb
+    write: false
+- args:
+  - description: ''
+    name: page
+    position: query
+    type: integer
+  - description: ''
+    name: per_page
+    position: query
+    type: integer
+  description: 查询 CI 类型列表
+  name: listCiTypes
+  requestTemplate:
+    method: GET
+    url: '{{platform}}/cmdb/api/v0.1/ci_types'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 资产中心
+    external: true
+    owner: inoe-cmdb
+    write: false
+- args: []
+  description: CMDB 类型列表
+  name: listCmdbTypes
+  requestTemplate:
+    method: GET
+    url: '{{platform}}/cmdb/api/v0.1/ci_types'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 资产中心
+    external: true
+    owner: inoe-cmdb
+    write: false
+- args: []
+  description: 查询关系类型
+  name: listRelationTypes
+  requestTemplate:
+    method: GET
+    url: '{{platform}}/cmdb/api/v0.1/relation_types'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 资产中心
+    external: true
+    owner: inoe-cmdb
+    write: false
+- args:
+  - description: ''
+    name: count
+    position: query
+    type: integer
+  - description: ''
+    name: page
+    position: query
+    type: integer
+  - description: ''
+    name: q
+    position: query
+    type: string
+  description: 查询 CI 实例
+  name: searchCiInstances
+  requestTemplate:
+    method: GET
+    url: '{{platform}}/cmdb/api/v0.1/ci/s'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 资产中心
+    external: true
+    owner: inoe-cmdb
+    write: false
+- args:
+  - description: CI 类型 ID
+    name: id
+    position: path
+    required: true
+    type: integer
+  description: 查询 CI 类型偏好属性
+  name: getCiTypePreferenceAttributes
+  requestTemplate:
+    method: GET
+    url: '{{platform}}/cmdb/api/v0.1/preference/ci_types/{id}/attributes'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 资产中心
+    external: true
+    owner: inoe-cmdb
+    write: false
+- args:
+  - description: 页码
+    name: page
+    position: query
+    type: integer
+  - description: 每页数量
+    name: page_size
+    position: query
+    type: integer
+  description: 查询 CMDB 属性列表
+  name: listAttributes
+  requestTemplate:
+    method: GET
+    url: '{{platform}}/cmdb/api/v0.1/attributes/s'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 资产中心
+    external: true
+    owner: inoe-cmdb
+    write: false
+- args:
+  - description: CI 类型 ID
+    name: id
+    position: path
+    required: true
+    type: integer
+  description: 查询 CI 类型父级关系
+  name: getCiTypeParentRelations
+  requestTemplate:
+    method: GET
+    url: '{{platform}}/cmdb/api/v0.1/ci_type_relations/{id}/parents'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 资产中心
+    external: true
+    owner: inoe-cmdb
+    write: false

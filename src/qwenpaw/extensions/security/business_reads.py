@@ -19,6 +19,7 @@ MCP_READ_TOOLS = {
     "cmdb-query__listCmdbTypes",
     "cmdb-query__listRelationTypes",
     "cmdb-query__searchCiInstances",
+    "cmdb-query__getCmdbUserInfo",
     "inspection__getMetricData",
     "inspection__getMetricDefinitions",
     "inspection__listDictionaryData",

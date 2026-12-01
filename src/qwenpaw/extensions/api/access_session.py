@@ -44,6 +44,10 @@ class AccessIdentity:
 
     @property
     def is_admin(self) -> bool:
+        """AI 管理员 = 平台授予的（aiAdmin，见 sso_auth.is_platform_ai_admin），
+        或兜底名单 QWENPAW_ADMIN_INOE_USER_IDS 里的平台 userId。"""
+        if self.user.get("aiAdmin") is True and self.user_id:
+            return True
         allowed = {
             value.strip()
             for value in EnvVarLoader.get_str(

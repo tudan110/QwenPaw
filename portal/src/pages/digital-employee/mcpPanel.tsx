@@ -29,6 +29,8 @@ import {
 import { portalGatewayAgentId } from "../../config/portalBranding";
 import PortalConfirmDialog from "../../components/PortalConfirmDialog";
 import { getMcpSkillRoutingInfo } from "./mcpSkillRouting";
+import { McpKeysPanel } from "./McpKeysPanel";
+import { mcpKeysApi } from "../../api/mcpKeys";
 import "../mcp-panel.css";
 import { endpointOrigin } from "./evidenceDisplay";
 
@@ -431,6 +433,26 @@ export function McpPanel() {
   const [accessSaving, setAccessSaving] = useState(false);
   const [accessError, setAccessError] = useState("");
   const [deleteClient, setDeleteClient] = useState<McpClientInfo | null>(null);
+  // "clients"：网关入口 Agent 的 MCP 连接（仅 AI 管理员）；"keys"：每个人自己的对外 key。
+  const [view, setView] = useState<"clients" | "keys">("clients");
+  const [canManageClients, setCanManageClients] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    // 是否 AI 管理员由 key 列表接口一并返回（后端按平台身份判断）。
+    void mcpKeysApi
+      .list()
+      .then((body) => {
+        if (cancelled) return;
+        const canManage = Boolean(body.can_manage_ai);
+        setCanManageClients(canManage);
+        if (!canManage) setView("keys");
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const loadClients = useCallback(async () => {
     setLoading(true);
@@ -727,7 +749,7 @@ export function McpPanel() {
         <div className="portal-model-page-title">
           MCP管理 <small>Model Context Protocol</small>
         </div>
-        <div className="portal-model-page-actions">
+        <div className="portal-model-page-actions" style={view === "keys" ? { display: "none" } : undefined}>
           <button type="button" className="portal-model-btn" onClick={openCreateModal}>
             <i className="fas fa-plus" />
             新增MCP
@@ -747,6 +769,29 @@ export function McpPanel() {
       </div>
 
       <div className="mcp-panel-content">
+        <div className="mcp-view-tabs" role="tablist" aria-label="MCP 管理视图">
+          {canManageClients ? (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={view === "clients"}
+              className={view === "clients" ? "active" : ""}
+              onClick={() => setView("clients")}
+            >
+              MCP 连接
+            </button>
+          ) : null}
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === "keys"}
+            className={view === "keys" ? "active" : ""}
+            onClick={() => setView("keys")}
+          >
+            对外接入 · 我的 Key
+          </button>
+        </div>
+        {view === "keys" ? <McpKeysPanel /> : (<>
         <div className="portal-model-scope-bar mcp-scope-bar">
           <span>管理范围：网关入口 Agent 的 MCP 配置</span>
           <span>所有导入 / 新增的 MCP 都接入到该入口</span>
@@ -876,6 +921,7 @@ export function McpPanel() {
             <span>可以直接新增一个 streamable HTTP / SSE / stdio 客户端。</span>
           </div>
         )}
+        </>)}
 
       </div>
 

@@ -1,0 +1,32 @@
+# 工具准入闸：MCP 工具 → 平台菜单
+#
+# 调用人在平台「角色管理」里被勾了哪些菜单（/admin/menu/getRouters/{system}
+# 按他本人令牌返回的菜单树），就能用哪些工具。menus 写菜单名（如「告警中心」）
+# 或路由 path，任一命中即放行。
+#
+# 结构：
+#   servers.<Higress MCP Server 名>.menus   该 server 默认所需菜单
+#   servers.<名>.tools: "*"                  全部工具共用 server 级 menus
+#   servers.<名>.tools.<工具名>: {}          继承 server 级 menus
+#   servers.<名>.tools.<工具名>.menus: [..]  单独指定
+#   未登记的 server 按 default_effect；server 下未登记的工具一律不放。
+#   admin_user_ids：平台超管，全部放行（超管的菜单本来就是全部，内部路径和对外 key 都一样）。
+#
+# 生产环境用 QWENPAW_MCP_TOOL_GATE_FILE 指向挂载的配置文件，改完即时生效。
+
+default_effect: deny
+admin_user_ids: ["1"]
+
+servers:
+  # 对外汇总 server（TeleAgent 一个连接器只能挂一个 MCP Server）。
+  zhiguan:
+    tools:
+      queryHistoricalAlarms: {menus: ["告警中心"]}
+      listWorkOrders: {menus: ["工单中心", "工单管理"]}
+      getWorkOrderDetail: {menus: ["工单中心", "工单管理"]}
+      getWorkOrderStats: {menus: ["工单中心", "工单管理"]}
+
+  # 平台网关 server（内部 qwenpaw 与测试用）。
+  inoe-system-gateway:
+    tools:
+      queryHistoricalAlarms: {menus: ["告警中心"]}

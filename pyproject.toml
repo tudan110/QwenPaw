@@ -110,6 +110,7 @@ include-package-data = true
     "extensions/api/domain_guard/*.md",
     "extensions/api/domain_guard/*.yaml",
     "extensions/templates/**",
+    "extensions/mcp_gateway/*.yaml",
 ]
 
 [build-system]

@@ -272,6 +272,18 @@ async def token_login(
             body_token, cookie_token = cookie_token, ""
     if body_token.startswith(LOCAL_TOKEN_PREFIX):
         identity = get_access_store().resolve(body_token)
+        # 门户缓存的会话还绑着之前的智观令牌，而浏览器里智观（同主机的 30081）的登录
+        # cookie 已经是另一张令牌——换了账号，或者没点退出就重新登录了。这时不能沿用缓存
+        # 会话，否则门户里的身份（以及 MCP 取数用的身份）会和智观页面上登录的人不一致。
+        # 返回 401，前端随即不带旧会话、用当前 cookie 重新换票（见 portal ssoConfig.ts）。
+        # 81 运行版在中间件里有同样的检查；放在这里是因为门户收到普通接口的 401 会清掉
+        # 智观登录 cookie，把刚登录的人也踢下线。
+        inoe_cookie = _get_request_cookie(request, _INOE_LOGIN_COOKIE)
+        if inoe_cookie and _strip_bearer(identity.inoe_token) not in {
+            inoe_cookie,
+            _strip_bearer(unquote(inoe_cookie)),
+        }:
+            raise HTTPException(401, "智观登录已切换，请刷新会话")
         user_body = await _validate_inoe_token(
             sso_settings_store.get_userinfo_url(), identity.inoe_token
         )

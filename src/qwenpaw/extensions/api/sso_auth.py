@@ -55,7 +55,27 @@ def extract_user(body: dict[str, Any]) -> dict[str, Any]:
             ):
                 user[field] = value
                 break
+    if is_platform_ai_admin(body):
+        user["aiAdmin"] = True
     return user
+
+
+def is_platform_ai_admin(body: dict[str, Any]) -> bool:
+    """AI 管理员跟平台权限走，不单独维护名单。
+
+    平台 getInfo 顶层带 roles / permissions：平台超管（角色 admin、权限 *:*:*），
+    或在平台「角色管理」里被授予 AI 管理权限标识（默认 ``zhiguan:ai:admin``，
+    可用 QWENPAW_AI_ADMIN_PERMISSION 改）的人，就是 AI 管理员。
+    """
+    from qwenpaw.constant import EnvVarLoader
+
+    roles = body.get("roles")
+    perms = body.get("permissions")
+    roles = {str(r) for r in roles} if isinstance(roles, list) else set()
+    perms = {str(p) for p in perms} if isinstance(perms, list) else set()
+    wanted = (EnvVarLoader.get_str("QWENPAW_AI_ADMIN_PERMISSION", "zhiguan:ai:admin")
+              or "").strip()
+    return "admin" in roles or "*:*:*" in perms or bool(wanted and wanted in perms)
 
 
 def validate_userinfo(body: dict[str, Any]) -> dict[str, Any]:

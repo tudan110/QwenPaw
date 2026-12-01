@@ -1,0 +1,14 @@
+# 平台 auth 服务目前只靠 Nacos 发现、没有 k8s Service。智观后端要集群内直连新增的
+# /inner/token-by-username（不经网关），加这个 ClusterIP Service。不要做 NodePort。
+apiVersion: v1
+kind: Service
+metadata:
+  name: inoe-system-auth-inner
+  namespace: cnos-iomp
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/instance: cnos-iomp
+    app.kubernetes.io/name: inoe-system-auth
+  ports:
+  - {name: http, port: 9201, targetPort: 9201}

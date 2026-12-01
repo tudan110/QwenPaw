@@ -1,0 +1,221 @@
+# MCP Server「order」工具源文件（由 81 导出转换，2026-11-27）。
+# 改这里，再跑 ../render.py；不要去 Higress 控制台手改。维护规范见 MAINTAINING.md。
+server:
+  name: order
+  description: 工单
+tools:
+- args:
+  - description: 流程 ID
+    name: processId
+    position: query
+    required: true
+    type: string
+  - description: 工单 ID
+    name: workOrderId
+    position: query
+    required: true
+    type: string
+  description: 查询工单详情
+  name: getWorkOrderDetail
+  requestTemplate:
+    method: GET
+    url: '{{platform}}/ferry/api/v1/work-order/process-structure'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 工单中心
+    external: true
+    owner: inoe-web（inoe-ferry 工单）
+    write: false
+- args:
+  - description: 结束时间，格式 YYYY-MM-DD HH:MM:SS
+    name: endTime
+    position: query
+    type: string
+  - description: 开始时间，格式 YYYY-MM-DD HH:MM:SS
+    name: startTime
+    position: query
+    type: string
+  description: 查询工单统计
+  name: getWorkOrderStats
+  requestTemplate:
+    method: GET
+    url: '{{platform}}/ferry/api/v1/work-order/getWorkOrder'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 工单中心
+    external: true
+    owner: inoe-web（inoe-ferry 工单）
+    write: false
+- args:
+  - description: 1=待办，5=已办
+    enum:
+    - 1.0
+    - 5.0
+    name: classify
+    position: query
+    required: true
+    type: integer
+  - description: 结束时间，格式 YYYY-MM-DD HH:MM:SS
+    name: endTime
+    position: query
+    type: string
+  - description: 可选结束标记
+    name: isEnd
+    position: query
+    type: string
+  - description: 页码
+    name: page
+    position: query
+    required: true
+    type: integer
+  - description: 每页数量
+    name: per_page
+    position: query
+    required: true
+    type: integer
+  - description: 开始时间，格式 YYYY-MM-DD HH:MM:SS
+    name: startTime
+    position: query
+    type: string
+  - description: 按标题模糊搜索
+    name: title
+    position: query
+    type: string
+  description: 查询工单列表 - classify=1 待办，classify=5 已办
+  name: listWorkOrders
+  requestTemplate:
+    method: GET
+    url: '{{platform}}/ferry/api/v1/work-order/list'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 工单中心
+    external: true
+    owner: inoe-web（inoe-ferry 工单）
+    write: false
+- args:
+  - description: ''
+    name: alarm
+    position: body
+    properties:
+      additionalText:
+        description: 告警原始报文
+        type: string
+      alarmId:
+        description: 告警 ID，不给自动生成
+        type: string
+      alarmLocation:
+        description: 定位信息
+        type: string
+      alarmSeq:
+        description: 告警流水号
+        type: string
+      alarmSeverity:
+        description: 告警级别（中文下拉值），默认"主要"
+        type: string
+      alarmTitle:
+        description: 告警标题（必填，作为工单标题）
+        type: string
+      clearanceCollectTime:
+        description: 告警清除时间
+        type: string
+      clearuser:
+        description: 告警清除人
+        type: string
+      isClear:
+        description: 告警状态（中文下拉值），默认"活跃告警"
+        type: string
+      neAlias:
+        description: 设备别名
+        type: string
+      neIp:
+        description: 设备 IP（与 neName 至少给一个）
+        type: string
+      neName:
+        description: 设备名称（与 neIp 至少给一个）
+        type: string
+      neTime:
+        description: 告警发生时间，格式 YYYY-MM-DD HH:MM:SS，"现在"→当前时间
+        type: string
+      sendTim:
+        description: 发现时间，不给则取 neTime
+        type: string
+      vendor:
+        description: 厂家/设备类型
+        type: string
+    type: object
+  - description: ''
+    name: analysis
+    position: body
+    properties:
+      rootCause:
+        description: 根因分析结论
+        type: string
+      suggestions:
+        description: 处置建议列表
+        type: array
+      summary:
+        description: 分析摘要
+        type: string
+    type: object
+  - description: 会话 ID，不给自动生成 UUID
+    name: chatId
+    position: body
+    type: string
+  - description: 资源类型/指标类型
+    name: metricType
+    position: body
+    type: string
+  - description: 资源 ID，不给则取 neName 或 neIp
+    name: resId
+    position: body
+    type: string
+  - description: ''
+    name: ticket
+    position: body
+    properties:
+      category:
+        description: 工单分类
+        type: string
+      externalSystem:
+        description: 外部系统标识，默认 "manual-workorder"
+        type: string
+      priority:
+        description: 工单优先级，默认按告警级别映射（严重→P1，主要→P2，普通/预警→P3）
+        type: string
+      source:
+        description: 工单来源，默认 "portal-order-agent"
+        type: string
+      title:
+        description: 工单标题，默认取 alarmTitle
+        type: string
+    type: object
+  description: '创建工单 - 创建一条故障处置工单（人工派单/故障处置流程）。
+
+    参数按"故障处置"模板字段排布，前端表单可正常回显。
+
+    必填：alarmTitle + (neName 或 neIp 至少一个)。
+
+    '
+  name: createWorkOrder
+  requestTemplate:
+    headers:
+    - key: Content-Type
+      value: application/json
+    method: POST
+    url: '{{platform}}/ferry/api/v1/work-order/faultManualWorkorders'
+  responseTemplate:
+    prependBody: "# API Response Information\n\nBelow is the response from an API call. To help you understand the data, I've\
+      \ provided:\n\n1. A detailed description of all fields in the response structure\n2. The complete API response\n\n##\
+      \ Response Structure\n\n> Content-Type: application/json\n\n- **code**: 响应码，200 表示成功 (Type: integer)\n- **data**: 创建结果\
+      \ (Type: object)\n  - **data.createTime**: 创建时间 (Type: string)\n  - **data.processId**: 流程号 (Type: string)\n  - **data.state**:\
+      \ 当前状态 (Type: string)\n  - **data.title**: 工单标题 (Type: string)\n  - **data.workOrderId**: 工单号 (Type: string)\n- **msg**:\
+      \ 响应消息 (Type: string)\n\n## Original Response"
+  x-zhiguan:
+    menus:
+    - 工单中心
+    external: false
+    owner: inoe-web（inoe-ferry 工单）
+    write: true

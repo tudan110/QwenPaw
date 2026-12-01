@@ -98,6 +98,8 @@ def subprocess_request_environment(
     environment: dict[str, str],
 ) -> dict[str, str]:
     """Override only the child environment; never mutate process globals."""
+    from qwenpaw.extensions.mcp_gateway.config import SECRET_ENV_NAMES
+
     result = environment.copy()
     for key in (
         _REQUEST_TOKEN_ENV,
@@ -106,6 +108,8 @@ def subprocess_request_environment(
         "COPAW_REQUEST_COLLABORATION_TOKEN",
         "COPAW_REQUEST_INOE_TOKEN",
         "COPAW_REQUEST_ACCESS_TOKEN",
+        # MCP 网关共享密钥 / 换票密钥：智能体子进程绝不能拿到。
+        *SECRET_ENV_NAMES,
     ):
         result.pop(key, None)
     identity = CURRENT_IDENTITY.get()

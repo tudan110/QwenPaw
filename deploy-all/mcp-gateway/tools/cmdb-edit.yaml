@@ -1,0 +1,289 @@
+# MCP Server「cmdb-edit」工具源文件（由 81 导出转换，2026-11-27）。
+# 改这里，再跑 ../render.py；不要去 Higress 控制台手改。维护规范见 MAINTAINING.md。
+server:
+  name: cmdb-edit
+  description: cmdb 编辑类工具（增删改）
+tools:
+- args:
+  - description: ''
+    name: ci_type
+    position: body
+    required: true
+    type: string
+  - description: ''
+    name: exist_policy
+    position: body
+    type: string
+  - description: ''
+    name: no_attribute_policy
+    position: body
+    type: string
+  description: 创建 CI 实例
+  name: createCi
+  requestTemplate:
+    headers:
+    - key: Content-Type
+      value: application/json
+    method: POST
+    url: '{{platform}}/cmdb/api/v0.1/ci'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 资产中心
+    external: false
+    owner: inoe-cmdb
+    write: true
+- args:
+  - description: ''
+    name: dst_ci_id
+    position: path
+    required: true
+    type: string
+  - description: ''
+    name: src_ci_id
+    position: path
+    required: true
+    type: string
+  description: 创建 CI 关系
+  name: createCiRelation
+  requestTemplate:
+    method: POST
+    url: '{{platform}}/cmdb/api/v0.1/ci_relations/{src_ci_id}/{dst_ci_id}'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 资产中心
+    external: false
+    owner: inoe-cmdb
+    write: true
+- args:
+  - description: ''
+    name: alias
+    position: body
+    required: true
+    type: string
+  - description: ''
+    name: icon
+    position: body
+    type: string
+  - description: ''
+    name: name
+    position: body
+    required: true
+    type: string
+  - description: ''
+    items:
+      type: integer
+    name: parent_ids
+    position: body
+    type: array
+  - description: ''
+    name: unique_key
+    position: body
+    required: true
+    type: integer
+  description: 创建 CI 类型
+  name: createCiType
+  requestTemplate:
+    headers:
+    - key: Content-Type
+      value: application/json
+    method: POST
+    url: '{{platform}}/cmdb/api/v0.1/ci_types'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 资产中心
+    external: false
+    owner: inoe-cmdb
+    write: true
+- args:
+  - description: 分组名称
+    name: name
+    position: body
+    required: true
+    type: string
+  description: 创建 CI 类型分组
+  name: createCiTypeGroup
+  requestTemplate:
+    headers:
+    - key: Content-Type
+      value: application/json
+    method: POST
+    url: '{{platform}}/cmdb/api/v0.1/ci_types/groups'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 资产中心
+    external: false
+    owner: inoe-cmdb
+    write: true
+- args:
+  - description: ''
+    name: child_id
+    position: body
+    type: integer
+  - description: ''
+    items:
+      type: integer
+    name: parent_ids
+    position: body
+    type: array
+  description: 创建 CI 类型继承关系
+  name: createCiTypeInheritance
+  requestTemplate:
+    headers:
+    - key: Content-Type
+      value: application/json
+    method: POST
+    url: '{{platform}}/cmdb/api/v0.1/ci_types/inheritance'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 资产中心
+    external: false
+    owner: inoe-cmdb
+    write: true
+- args:
+  - description: ''
+    items:
+      type: integer
+    name: child_attr_ids
+    position: body
+    type: array
+  - description: ''
+    name: child_type_id
+    position: path
+    required: true
+    type: integer
+  - description: ''
+    name: constraint
+    position: body
+    type: string
+  - description: ''
+    items:
+      type: integer
+    name: parent_attr_ids
+    position: body
+    type: array
+  - description: ''
+    name: parent_type_id
+    position: path
+    required: true
+    type: integer
+  - description: ''
+    name: relation_type_id
+    position: body
+    type: integer
+  description: 创建 CI 类型关系
+  name: createCiTypeRelation
+  requestTemplate:
+    headers:
+    - key: Content-Type
+      value: application/json
+    method: POST
+    url: '{{platform}}/cmdb/api/v0.1/ci_type_relations/{parent_type_id}/{child_type_id}'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 资产中心
+    external: false
+    owner: inoe-cmdb
+    write: true
+- args:
+  - description: ''
+    name: ci_id
+    position: path
+    required: true
+    type: string
+  description: 删除 CI 实例
+  name: deleteCi
+  requestTemplate:
+    method: DELETE
+    url: '{{platform}}/cmdb/api/v0.1/ci/{ci_id}'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 资产中心
+    external: false
+    owner: inoe-cmdb
+    write: true
+- args:
+  - description: ''
+    name: relation_id
+    position: path
+    required: true
+    type: string
+  description: 删除 CI 关系
+  name: deleteCiRelation
+  requestTemplate:
+    method: DELETE
+    url: '{{platform}}/cmdb/api/v0.1/ci_relations/{relation_id}'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 资产中心
+    external: false
+    owner: inoe-cmdb
+    write: true
+- args:
+  - description: ''
+    name: ci_id
+    position: path
+    required: true
+    type: string
+  - description: ''
+    name: ci_type
+    position: body
+    required: true
+    type: string
+  - description: ''
+    name: no_attribute_policy
+    position: body
+    type: string
+  description: 更新 CI 实例
+  name: updateCi
+  requestTemplate:
+    headers:
+    - key: Content-Type
+      value: application/json
+    method: PUT
+    url: '{{platform}}/cmdb/api/v0.1/ci/{ci_id}'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 资产中心
+    external: false
+    owner: inoe-cmdb
+    write: true
+- args:
+  - description: ''
+    name: group_id
+    position: path
+    required: true
+    type: integer
+  - description: ''
+    name: name
+    position: body
+    type: string
+  - description: CI 类型 ID 列表
+    items:
+      type: integer
+    name: type_ids
+    position: body
+    type: array
+  description: 更新 CI 类型分组
+  name: updateCiTypeGroup
+  requestTemplate:
+    headers:
+    - key: Content-Type
+      value: application/json
+    method: PUT
+    url: '{{platform}}/cmdb/api/v0.1/ci_types/groups/{group_id}'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 资产中心
+    external: false
+    owner: inoe-cmdb
+    write: true

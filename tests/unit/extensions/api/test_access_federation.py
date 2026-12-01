@@ -3,7 +3,7 @@
 
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, call
 
 import pytest
 from cryptography.fernet import Fernet
@@ -26,6 +26,7 @@ def store(tmp_path, monkeypatch):
     value = AccessSessionStore(tmp_path / "access.db")
     monkeypatch.setattr(access_session, "_STORE", value)
     monkeypatch.setenv("QWENPAW_SSO_TOKEN_REQUIRED", "true")
+    monkeypatch.setenv("QWENPAW_PRODUCTION_GUARDS", "true")
     monkeypatch.setenv("QWENPAW_ADMIN_INOE_USER_IDS", "7")
     return value
 
@@ -205,7 +206,21 @@ def test_northbound_and_local_access_share_business_identity(client, store):
         assert response.status_code == 200
         assert response.json()["inoe"] == "user-seven"
         assert response.json()["userId"] == "7"
-    assert client.app.state.validator.validate.await_count == 1
+    # Local read requests also check platform identity, using the validator's
+    # short-lived cache rather than trusting the local session until expiry.
+    validator = client.app.state.validator.validate
+    url = validator.await_args.args[1]
+    assert validator.await_args_list == [
+        call("user-seven", url, use_cache=True),
+    ] * 5
+
+
+def test_local_session_read_denies_revoked_platform_token(client, store):
+    issued = store.issue("invalid-revoked", {"userId": 7})["access_token"]
+    response = client.get(
+        "/api/chats", headers={"Authorization": "Bearer " + issued},
+    )
+    assert response.status_code == 401
 
 
 @pytest.mark.parametrize(
