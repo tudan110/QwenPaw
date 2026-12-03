@@ -160,7 +160,7 @@ def test_active_alarm_health_treats_query_failure_as_unknown() -> None:
     assert source["status"] == "failed"
 
 
-def test_empty_uncleared_window_cannot_prove_global_health() -> None:
+def test_empty_uncleared_window_reports_scoped_normal() -> None:
     from qwenpaw.extensions.api import system_summary_service as service
 
     scope = {
@@ -171,8 +171,40 @@ def test_empty_uncleared_window_cannot_prove_global_health() -> None:
     health, source = service._collect_active_alarm_health({
         "code": 200, "total": 0, "rows": [], "queryScope": scope,
     })
-    assert health == "unknown"
+    assert health == "normal"
     assert source["queryScope"] == scope
+    assert source["confirmedEmpty"] is True
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        {"rows": []},
+        {"total": 5, "rows": []},
+        {"total": False, "rows": []},
+        {"total": 0.5, "rows": []},
+        {"total": 0, "rows": [None]},
+        {"total": 1, "rows": [{"alarmseverity": "2"}]},
+    ],
+)
+def test_unconfirmed_empty_or_nonurgent_window_does_not_report_normal(page):
+    from qwenpaw.extensions.api import system_summary_service as service
+
+    health, source = service._collect_active_alarm_health({"code": 200, **page})
+
+    assert health == "unknown"
+    assert source["confirmedEmpty"] is False
+
+
+def test_urgent_alarm_proves_abnormal_even_if_page_is_incomplete() -> None:
+    from qwenpaw.extensions.api import system_summary_service as service
+
+    health, source = service._collect_active_alarm_health({
+        "code": 200, "total": 33, "rows": [{"alarmseverity": "1"}],
+    })
+
+    assert health == "abnormal"
+    assert source["complete"] is False
 
 
 def test_model_cannot_reclassify_window_zero_as_global_health() -> None:
@@ -889,7 +921,10 @@ async def test_build_system_summary_never_relabels_alarm_failure_as_zero(
     assert result["sources"]["alarms"]["status"] == "failed"
 
 
-def test_system_summary_endpoint_is_mounted_and_read_only(monkeypatch) -> None:
+@pytest.mark.parametrize("health_status", ["normal", "abnormal", "unknown"])
+def test_system_summary_endpoint_is_mounted_and_read_only(
+    monkeypatch, health_status,
+) -> None:
     from fastapi.testclient import TestClient
 
     from qwenpaw.extensions.api import system_summary_api
@@ -903,7 +938,7 @@ def test_system_summary_endpoint_is_mounted_and_read_only(monkeypatch) -> None:
             "status": "live",
             "summary": "摘要",
             "summaryHtml": "摘要",
-            "healthStatus": "normal",
+            "healthStatus": health_status,
             "riskLevel": "low",
             "facts": {"assetTotal": 0, "activeAlarmTotal": 0, "severity": {}},
             "topIssues": [],
@@ -926,7 +961,7 @@ def test_system_summary_endpoint_is_mounted_and_read_only(monkeypatch) -> None:
     assert response.json() == {
         "summary": "摘要",
         "summaryHtml": "摘要",
-        "healthStatus": "normal",
+        "healthStatus": health_status,
     }
 
 

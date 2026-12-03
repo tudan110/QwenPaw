@@ -26,6 +26,7 @@ from qwenpaw.extensions.ai_big_screen.llm import (
     structured_call,
 )
 from qwenpaw.extensions.api import platform_ai_model_settings_store
+from qwenpaw.extensions.api.system_summary_models import SystemHealthStatus
 from qwenpaw.extensions.integrations import portal_monitoring_overview
 
 _MAX_ALARMS_TO_ANALYZE = 1000
@@ -216,12 +217,17 @@ def _collect_dashboard_alarm_rows(
         for row in rows
         if isinstance(row, Mapping)
     ]
-    total = _as_int(container.get("total")) if isinstance(container, Mapping) else None
+    raw_total = container.get("total")
+    total = _as_int(raw_total)
     complete = total is not None and total <= len(alarms)
+    confirmed_empty = not rows and (
+        (type(raw_total) is int and raw_total == 0) or raw_total == "0"
+    )
     source: dict[str, Any] = {
         "status": "live",
         "source": "dashboard-alarm-history",
         "complete": complete,
+        "confirmedEmpty": confirmed_empty,
         "analyzedRows": len(alarms),
         "queryScope": payload.get("queryScope"),
     }
@@ -230,21 +236,19 @@ def _collect_dashboard_alarm_rows(
     return alarms, source
 
 
-def _collect_active_alarm_health(payload: Any) -> tuple[str, dict[str, Any]]:
-    """Positive evidence can show risk; a bounded absence cannot prove health."""
+def _collect_active_alarm_health(
+    payload: Any,
+) -> tuple[SystemHealthStatus, dict[str, Any]]:
+    """Classify the query window without inferring global health."""
     alarms, source = _collect_dashboard_alarm_rows(payload)
+    source = {**source, "source": "active-alarm-history"}
     if source.get("status") != "live":
-        return "unknown", {
-            **source,
-            "source": "active-alarm-history",
-        }
-    return (
-        "abnormal" if any(_severity_key(alarm) == "urgent" for alarm in alarms) else "unknown",
-        {
-            **source,
-            "source": "active-alarm-history",
-        },
-    )
+        return "unknown", source
+    if any(_severity_key(alarm) == "urgent" for alarm in alarms):
+        return "abnormal", source
+    if source["confirmedEmpty"]:
+        return "normal", source
+    return "unknown", source
 
 
 def _alarm_candidates(alarms: list[dict[str, Any]]) -> tuple[
@@ -721,7 +725,7 @@ def _build_response(
     decision: Mapping[str, Any],
     model_status: str,
     generated_at: str,
-    health_status: str,
+    health_status: SystemHealthStatus,
 ) -> dict[str, Any]:
     candidates = {item["key"]: item for item in facts["issueCandidates"]}
     selected_keys = [
