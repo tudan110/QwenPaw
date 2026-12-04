@@ -60,13 +60,14 @@ deploy-all/
 - 具体代码位于 `src/qwenpaw/extensions/api/portal_backend.py`
 - 外部系统接入逻辑位于 `src/qwenpaw/extensions/integrations/`
 
-## 快速部署
+## Chart 打包与部署
+
+Higress MCP 融合版由 [`helm/package-cnos-inoe-agent.sh`](helm/package-cnos-inoe-agent.sh) 打包。维护说明见 [Helm 目录](helm/README.md)，交给 `cnos-iomp` 集成、导入五个镜像的流程见 [Higress 离线交付](higress/README.md)。
+
+以下只适用于已保留的旧版 `1.0.0` 双镜像部署：
 
 ```bash
-# 生成包含两个已展开子 Chart 的完整交付包
-./deploy-all/helm/package-cnos-inoe-agent.sh
-
-# 首次安装或后续升级（默认使用 qwenpaw:latest 和 portal:0.1.0）
+# 首次安装或后续升级（默认使用 qwenpaw:latest 和 digital-workforce-portal:0.1.0）
 helm upgrade --install cnos-inoe-agent \
   ./deploy-all/helm/cnos-inoe-agent-1.0.0.tgz \
   -n cnos-iomp --create-namespace --wait --timeout 10m
@@ -79,11 +80,11 @@ helm uninstall cnos-inoe-agent -n cnos-iomp
 
 ## 离线一键部署 / 升级（k3s / k8s）
 
-把以下文件放在离线服务器同一目录后执行 `deploy-offline.sh`
+**仅适用于旧版 Portal + QwenPaw 双镜像包。** 把以下文件放在离线服务器同一目录后执行 `deploy-offline.sh`
 （位于 `deploy-all/helm/`）：
 
 - `qwenpaw-amd64.tar`、`digital-workforce-portal-amd64.tar`（`docker save` 产物）
-- chart 包 `cnos-inoe-agent-<版本>.tgz`（`helm package` 产物）
+- chart 包 `cnos-inoe-agent-1.0.0.tgz`
 - `deploy-offline.sh`
 
 ```bash
@@ -135,10 +136,10 @@ python3 /usr/local/bin/sync_managed_seed.py \
 
 ```bash
 # 使用自定义 values 文件
-helm install cnos-inoe-agent ./deploy-all/helm/cnos-inoe-agent -f my-values.yaml
+helm install cnos-inoe-agent ./deploy-all/helm/cnos-inoe-agent-1.0.0.tgz -f my-values.yaml
 
 # 覆盖单个配置
-helm install cnos-inoe-agent ./deploy-all/helm/cnos-inoe-agent \
+helm install cnos-inoe-agent ./deploy-all/helm/cnos-inoe-agent-1.0.0.tgz \
   --set digital-workforce-portal.service.nodePort=32080 \
   --set qwenpaw.service.nodePort=32088
 
@@ -251,12 +252,9 @@ helm install cnos-inoe-agent ./cnos-inoe-agent-1.0.0.tgz -n cnos-iomp \
 
 ## 单独部署子应用
 
-如需单独部署某个子应用：
+QwenPaw 随 `cnos-inoe-agent` 融合安装，不单独部署。Portal 如需单独部署：
 
 ```bash
 # 单独部署 portal
 helm install digital-workforce-portal ./deploy-all/portal/helm/digital-workforce-portal
-
-# 单独部署 qwenpaw
-helm install qwenpaw ./deploy-all/qwenpaw/helm/qwenpaw
 ```

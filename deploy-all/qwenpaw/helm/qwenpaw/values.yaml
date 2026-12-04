@@ -161,3 +161,22 @@ networkPolicy:
     audit: []
     retrieval: []
     additional: []
+
+# QwenPaw is delivered as part of cnos-inoe-agent with generated MCP configuration.
+zhiguanMcp:
+  enabled: true
+  platformGateway:
+    service: gateway
+    port: 8080
+    podSelector:
+      app.kubernetes.io/name: inoe-system-gateway
+  platformAuth:
+    service: cnos-iomp-inoe-system-auth
+    port: 9201
+    podSelector:
+      app.kubernetes.io/name: inoe-system-auth
+    secretName: zg-platform-inner-auth
+    secretKey: auth-inner-secret
+    required: false
+  publicBaseUrl: ''
+  browserOrigins: ''

@@ -104,13 +104,27 @@ spec:
             - name: {{ $key }}
               value: "{{ $value }}"
             {{- end }}
+            {{- if .Values.zhiguanMcp.enabled }}
+            {{- include "qwenpaw.zhiguanMcpEnv" . | nindent 12 }}
+            {{- end }}
           {{- with .Values.envFrom }}
           envFrom:
             {{- toYaml . | nindent 12 }}
           {{- end }}
+          {{- if .Values.zhiguanMcp.enabled }}
+          readinessProbe:
+            httpGet: {path: /api/portal/health, port: 8088}
+            periodSeconds: 5
+            timeoutSeconds: 3
+          {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
+            {{- if .Values.zhiguanMcp.enabled }}
+            - name: zg-mcp-tool-gate
+              mountPath: /app/mcp-gateway
+              readOnly: true
+            {{- end }}
             - name: runtime
               mountPath: /app/runtime
             - name: tmp
@@ -149,6 +163,10 @@ spec:
               mountPath: /app/working.backups
           {{- end }}
       volumes:
+        {{- if .Values.zhiguanMcp.enabled }}
+        - name: zg-mcp-tool-gate
+          configMap: {name: zg-mcp-tool-gate}
+        {{- end }}
         - name: runtime
           emptyDir: {}
         - name: tmp

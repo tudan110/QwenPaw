@@ -1,0 +1,43 @@
+{{- if .Values.zhiguanMcp.enabled -}}
+{{- $saved := lookup "v1" "Secret" .Release.Namespace "zg-mcp-gateway" -}}
+{{- $gateway := randAlphaNum 48 -}}
+{{- $internal := printf "zgi_%s" (randAlphaNum 48) -}}
+{{- if $saved -}}
+  {{- $gateway = required "zg-mcp-gateway: missing gateway-secret" (index $saved.data "gateway-secret") | b64dec -}}
+  {{- $internal = required "zg-mcp-gateway: missing internal-key" (index $saved.data "internal-key") | b64dec -}}
+{{- end -}}
+{{- if not (and (regexMatch "^[A-Za-z0-9]{48}$" $gateway) (regexMatch "^zgi_[A-Za-z0-9]{48}$" $internal)) -}}
+  {{- fail "zg-mcp-gateway has unexpected key format; do not overwrite another deployment's Secret" -}}
+{{- end -}}
+{{- $mcp := fromYaml (include "qwenpaw.zhiguanMcpConfig" .) -}}
+{{- $platform := $mcp.platformGateway -}}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" $platform.service) -}}
+  {{- fail "zhiguanMcp.platformGateway.service must be a Service DNS label" -}}
+{{- end -}}
+{{- if and $mcp.publicBaseUrl (not (hasPrefix "https://" $mcp.publicBaseUrl)) -}}
+  {{- fail "zhiguanMcp.publicBaseUrl must use HTTPS" -}}
+{{- end -}}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: zg-mcp-gateway
+  namespace: {{ .Release.Namespace }}
+type: Opaque
+data:
+  gateway-secret: {{ $gateway | b64enc | quote }}
+  internal-key: {{ $internal | b64enc | quote }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: zg-mcp-tool-gate
+  namespace: {{ .Release.Namespace }}
+data:
+  tool_gate.yaml: |
+    {{- required "MCP tool gate is missing; use the packaged umbrella Chart" (.Files.Get "generated/tool_gate.yaml") | nindent 4 }}
+{{- range $doc := fromJsonArray (required "MCP resources are missing; use the packaged umbrella Chart" (.Files.Get "generated/resources.json")) }}
+{{- $rendered := toJson $doc | replace "zg-namespace-sentinel" $.Release.Namespace | replace "zg-platform-sentinel" $platform.service | replace "54219" (toString $platform.port) | replace "${GATEWAY_SECRET}" $gateway }}
+---
+{{ $rendered | fromJson | toYaml }}
+{{- end }}
+{{- end }}

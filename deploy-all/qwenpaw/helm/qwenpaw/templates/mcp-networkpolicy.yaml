@@ -1,0 +1,37 @@
+{{- if and .Values.zhiguanMcp.enabled .Values.networkPolicy.enabled }}
+{{- $mcp := fromYaml (include "qwenpaw.zhiguanMcpConfig" .) }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: qwenpaw-mcp-gateway
+  namespace: {{ .Release.Namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ default "qwenpaw" .Values.nameOverride | quote }}
+      app.kubernetes.io/instance: {{ .Release.Name | quote }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: higress-gateway
+      ports:
+        - {protocol: TCP, port: 8088}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: higress-gateway
+      ports:
+        - {protocol: TCP, port: 80}
+    {{- range $backend := list $mcp.platformGateway $mcp.platformAuth }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- required "platform Pod selector may not be empty" $backend.podSelector | toYaml | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: {{ int $backend.port }}
+    {{- end }}
+{{- end }}

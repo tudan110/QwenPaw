@@ -261,7 +261,8 @@ JSON 到 Git，也不要按 `tmp*` 通配删除文件或关闭生产守护。
    `KNOWLEDGE_BASE_RERANKER: heuristic`、`KNOWLEDGE_BASE_HYDE_ENABLED: "false"`；
    不是要求全部部署禁用模型功能，也不绕过运行时的管理/高危鉴权。
 5. 配置下面的网络放行规则；再用 `helm template` 检查目标 values，
-   重新打包 umbrella Chart（`bash deploy-all/helm/package-cnos-inoe-agent.sh`），
+   如有 Chart 源码变更，先更新 `Chart.yaml` 版本，再重新打包 umbrella Chart
+   （`bash deploy-all/helm/package-cnos-inoe-agent.sh`），
    不要继续使用旧的 bundled tgz 或旧的秘密镜像。
 
 ### 目标环境网络放行
