@@ -48,7 +48,10 @@ for svc, deploy in [('gateway', 'cnos-iomp-inoe-system-gateway'),
                     ('higress-gateway', 'higress-gateway')]:
     assert services[svc]['selector'].items() <= pods[deploy]['metadata']['labels'].items(), svc
 mcp_policy, = [d for d in docs if d['kind'] == 'NetworkPolicy' and d['metadata']['name'] == 'qwenpaw-mcp-gateway']
-for rule, deploy in zip(mcp_policy['spec']['egress'], ['higress-gateway', 'cnos-iomp-inoe-system-gateway', 'cnos-iomp-inoe-system-auth'], strict=True):
+base_policy, = [d for d in docs if d['kind'] == 'NetworkPolicy' and d['metadata']['name'] == 'qwenpaw']
+gateway_rule, = [r for r in base_policy['spec']['egress'] if {'protocol': 'TCP', 'port': 8080} in r['ports']]
+assert gateway_rule['to'][0]['podSelector']['matchLabels'].items() <= pods['cnos-iomp-inoe-system-gateway']['metadata']['labels'].items()
+for rule, deploy in zip(mcp_policy['spec']['egress'], ['higress-gateway', 'cnos-iomp-inoe-system-auth'], strict=True):
     assert rule['to'][0]['podSelector']['matchLabels'].items() <= pods[deploy]['metadata']['labels'].items(), deploy
 assert mcp_policy['spec']['podSelector']['matchLabels'].items() <= pods['qwenpaw']['metadata']['labels'].items()
 app, = pods['qwenpaw']['spec']['containers']

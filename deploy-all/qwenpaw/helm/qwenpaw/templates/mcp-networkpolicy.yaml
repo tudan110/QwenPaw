@@ -25,13 +25,11 @@ spec:
               app: higress-gateway
       ports:
         - {protocol: TCP, port: 80}
-    {{- range $backend := list $mcp.platformGateway $mcp.platformAuth }}
     - to:
         - podSelector:
             matchLabels:
-              {{- required "platform Pod selector may not be empty" $backend.podSelector | toYaml | nindent 14 }}
+              {{- required "platform auth Pod selector may not be empty" $mcp.platformAuth.podSelector | toYaml | nindent 14 }}
       ports:
         - protocol: TCP
-          port: {{ int $backend.port }}
-    {{- end }}
+          port: {{ int $mcp.platformAuth.port }}
 {{- end }}
