@@ -107,10 +107,9 @@ export const mcpKeysApi = {
     ),
 };
 
-/** 对外地址：后端配置了公网地址就用它，否则按当前页面主机 + Higress 31080 推一个。 */
-export function resolveMcpBaseUrl(connection: McpConnectionInfo, location: Location): string {
-  if (connection.public_base_url) return connection.public_base_url.replace(/\/$/, "");
-  return `${location.protocol}//${location.hostname}:31080`;
+/** 只使用部署方配置的对外地址；不从 Portal 的主机名猜测网关入口。 */
+export function resolveMcpBaseUrl(connection: McpConnectionInfo): string {
+  return connection.public_base_url.trim().replace(/\/+$/, "");
 }
 
 /** 给 WorkBuddy / Cursor 等通用 MCP 客户端的配置片段（streamable HTTP）。 */

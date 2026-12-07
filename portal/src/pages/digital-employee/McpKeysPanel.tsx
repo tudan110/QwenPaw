@@ -103,7 +103,7 @@ export function McpKeysPanel() {
   }, [load]);
 
   const baseUrl = useMemo(
-    () => (data ? resolveMcpBaseUrl(data.connection, window.location) : ""),
+    () => (data ? resolveMcpBaseUrl(data.connection) : ""),
     [data],
   );
   // 未生效的也占名额（与后端一致：未吊销且未过期）。
@@ -184,7 +184,8 @@ export function McpKeysPanel() {
   }
 
   const conn = data.connection;
-  const streamUrl = `${baseUrl}${conn.streamable_path}`;
+  const streamUrl = baseUrl && conn.gateway_ready ? `${baseUrl}${conn.streamable_path}` : "";
+  const createdBaseUrl = created?.connection.gateway_ready ? resolveMcpBaseUrl(created.connection) : "";
 
   return (
     <div className="mcp-keys">
@@ -202,10 +203,14 @@ export function McpKeysPanel() {
           <div>
             <dt>Streamable HTTP</dt>
             <dd>
-              <code>{streamUrl}</code>
-              <button type="button" onClick={() => void copy("stream", streamUrl)}>
-                {copied === "stream" ? "已复制" : "复制"}
-              </button>
+              {streamUrl ? (
+                <>
+                  <code>{streamUrl}</code>
+                  <button type="button" onClick={() => void copy("stream", streamUrl)}>
+                    {copied === "stream" ? "已复制" : "复制"}
+                  </button>
+                </>
+              ) : <span>暂不可用</span>}
             </dd>
           </div>
           <div>
@@ -213,9 +218,9 @@ export function McpKeysPanel() {
             <dd><code>{conn.key_header}: &lt;你的 key&gt;</code></dd>
           </div>
         </dl>
-        {!conn.gateway_ready ? (
+        {!streamUrl ? (
           <div className="mcp-panel-notice error">
-            管理员还没完成 MCP 网关对接配置：key 可以先生成，但外部暂时调不通。
+            管理员还未配置 MCP 对外入口或网关。Key 可以先保存，暂不能连接外部客户端。
           </div>
         ) : null}
       </section>
@@ -380,22 +385,26 @@ export function McpKeysPanel() {
                 {copied === "key" ? "已复制" : "复制 key"}
               </button>
             </div>
-            <div className="mcp-keys-snippet">
-              <div className="mcp-keys-snippet-head">
-                <span>通用 MCP 客户端配置（WorkBuddy 等）</span>
-                <button
-                  type="button"
-                  onClick={() => void copy("cfg", buildClientConfig(baseUrl, created.connection, created.plaintext))}
-                >
-                  {copied === "cfg" ? "已复制" : "复制配置"}
-                </button>
+            {createdBaseUrl ? (
+              <div className="mcp-keys-snippet">
+                <div className="mcp-keys-snippet-head">
+                  <span>通用 MCP 客户端配置（WorkBuddy 等）</span>
+                  <button
+                    type="button"
+                    onClick={() => void copy("cfg", buildClientConfig(createdBaseUrl, created.connection, created.plaintext))}
+                  >
+                    {copied === "cfg" ? "已复制" : "复制配置"}
+                  </button>
+                </div>
+                <pre>{buildClientConfig(createdBaseUrl, created.connection, created.plaintext)}</pre>
+                <p className="mcp-keys-hint">
+                  TeleAgent「应用连接」：地址填 <code>{`${createdBaseUrl}${created.connection.streamable_path}`}</code>，请求头名称填
+                  <code>{created.connection.key_header}</code>（不要放进 Authorization）。
+                </p>
               </div>
-              <pre>{buildClientConfig(baseUrl, created.connection, created.plaintext)}</pre>
-              <p className="mcp-keys-hint">
-                TeleAgent「应用连接」：地址填 <code>{streamUrl}</code>，请求头名称填
-                <code>{created.connection.key_header}</code>（不要放进 Authorization）。
-              </p>
-            </div>
+            ) : (
+              <p className="mcp-keys-hint">请先保存 Key。管理员配置 MCP 对外入口及网关后，再到本页查看连接地址。</p>
+            )}
             <div className="mcp-form-actions">
               <button type="button" className="mcp-form-submit" onClick={() => setCreated(null)}>我已保存</button>
             </div>

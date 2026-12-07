@@ -39,6 +39,12 @@
 
 网关自身的 `zg-mcp-gateway` 密钥由 Chart 首装生成，升级通过 API `lookup` 保持不变；不需要写入 values。共享网关密钥在 WasmPlugin 配置和 Helm release 数据里也可读取，集群 RBAC 应限制 Secret、该 WasmPlugin 以及 Helm release 的读取，不把正式 `helm get manifest` / 调试输出发到日志或工单。换签票 Secret 后需按现场流程重启 QwenPaw（环境变量不会自动刷新）。
 
+## 现场开通个人 MCP Key 的验收门槛
+
+- **平台版本**：与平台团队确认目标环境的 `inoe-system-auth` 和 `inoe-system-admin` 已包含交付包第 1 部分的平台改动。至少验证 `POST /inner/token-by-username`、`GET /inner/user-status`，以及平台用户信息/菜单链路；认证 Deployment 已就绪不代表这些接口已经上线。签票共享密钥必须由同一保密来源注入平台配置 `zhiguan.inner-token.secret` 和 QwenPaw 引用的 Secret；不在 Chart、交付压缩包或日志中保存明文。
+- **客户端入口**：由部署方配置 TeleAgent 可访问的 HTTPS 地址，并将 `/mcp-servers/zhiguan` 路由到 `higress-gateway`；然后将该 HTTPS 基址写入 `cnos-inoe-agent.qwenpaw.zhiguanMcp.publicBaseUrl`。不要把 Portal 页面的主机和 `31080` 当成实际网关地址。只设置 `publicBaseUrl` 不会创建路由，也不能证明该地址可达。
+- **按顺序验收**：先在集群内用真实的短期测试 Key 检查 `initialize`、`tools/list` 和一项只读 `tools/call`，再从 TeleAgent 所在网络通过 HTTPS 复测。按交付包验收手册继续验证有权限/无权限用户、撤销 Key，以及停用账号后的行为。业务接口的权限验证需要各业务仓库的对应版本，不能用本机模拟数据或内部网关 Key 代替。
+
 ## 从本仓库构建 AMD64
 
 准备 Docker/Buildx、Helm、Python 3.12+ 和 PyYAML。先导入旧离线包中 **gateway/controller/pilot 2.2.3 amd64** 归档，作为只读构建输入；另外需要 `mcp-server` 2.0.0 和本仓库 `ext-auth` 2.0.4 OCI 归档。应用镜像构建可能需要访问基础镜像和依赖源；客户安装不执行构建。
