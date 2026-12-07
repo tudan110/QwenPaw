@@ -1,16 +1,24 @@
 #!/usr/bin/env bash
 # Read-only smoke render of the real product shape (no cluster writes).
 set -euo pipefail
-parent=${1:?usage: check-parent.sh PATH_TO_PARENT_CHART VERSIONED_AGENT_TGZ}
+parent=${1:?usage: check-parent.sh PATH_TO_PARENT_CHART VERSIONED_AGENT_TGZ [MCP_VALUES_YAML]}
 agent=${2:?missing agent archive}
+parent=$(cd "$parent" && pwd)
+values=${3:-"$parent/../../release/helm/mcp-platform-auth-values.yaml"}
+if [[ ! -r "$values" ]]; then
+  printf 'Parent MCP values not found: %s\nPass the parent deployment values as the third argument.\n' "$values" >&2
+  exit 1
+fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$work/parent"
+mkdir -p "$work/parent" "$work/agent"
 cp -R "$parent/." "$work/parent/"
-# Delete only the copied sub-chart and copied dependency lock.
+# Mirror the delivery layout, changing only the agent dependency in the copy.
+tar -xzf "$agent" -C "$work/agent"
+test -f "$work/agent/cnos-inoe-agent/Chart.yaml"
 rm -rf "$work/parent/charts/cnos-inoe-agent"
 rm -f "$work/parent/charts/"cnos-inoe-agent-*.tgz "$work/parent/Chart.lock"
-cp "$agent" "$work/parent/charts/"
+mv "$work/agent/cnos-inoe-agent" "$work/parent/charts/"
 python3 - "$work/parent/Chart.yaml" "$agent" <<'PY'
 import subprocess
 import sys
@@ -24,8 +32,7 @@ agent_dep['version'] = agent['version']
 p.write_text(yaml.safe_dump(parent, sort_keys=False))
 PY
 helm template cnos-iomp "$work/parent" --include-crds --namespace cnos-iomp \
-  --set cnos-inoe.inoe-system-auth.service.enabled=true \
-  --set cnos-inoe-agent.qwenpaw.zhiguanMcp.platformAuth.required=true > "$work/rendered.yaml"
+  -f "$values" > "$work/rendered.yaml"
 python3 - "$work/rendered.yaml" <<'PY'
 import sys
 from collections import Counter
@@ -57,12 +64,21 @@ assert mcp_policy['spec']['podSelector']['matchLabels'].items() <= pods['qwenpaw
 app, = pods['qwenpaw']['spec']['containers']
 env = {e['name']: e for e in app['env']}
 assert len(env) == len(app['env']), 'duplicate QwenPaw environment variable'
-assert env['QWENPAW_MCP_AUTH_INNER_SECRET']['valueFrom']['secretKeyRef']['optional'] is False
+assert services['cnos-iomp-inoe-system-auth']['type'] == 'ClusterIP'
+assert env['QWENPAW_MCP_AUTH_INNER_SECRET']['valueFrom']['secretKeyRef'] == {
+    'name': 'zg-platform-inner-auth', 'key': 'auth-inner-secret', 'optional': False,
+}
+auth, = pods['cnos-iomp-inoe-system-auth']['spec']['containers']
+auth_refs = [entry['valueFrom']['secretKeyRef'] for entry in auth['env']
+             if entry['name'] == 'ZHIGUAN_INNER_TOKEN_SECRET']
+assert auth_refs == [{'name': 'zg-platform-inner-auth', 'key': 'auth-inner-secret'}], (
+    'Parent inoe-system-auth must reference zg-platform-inner-auth/auth-inner-secret'
+)
 assert env['QWENPAW_MCP_AUTH_INNER_URL']['value'] == 'http://cnos-iomp-inoe-system-auth.cnos-iomp.svc.cluster.local:9201'
 assert env['QWENPAW_MCP_PER_USER_URL_PREFIXES']['value'] == 'http://higress-gateway.cnos-iomp.svc.cluster.local/mcp-servers/'
 assert services['higress-gateway']['type'] == 'ClusterIP'
 assert pods['higress-gateway']['spec']['containers'][0]['image'].split(':')[-1].startswith('2.2.3-zg-')
 assert all(p['spec']['failStrategy'] == 'FAIL_CLOSE' and p['spec']['url'].startswith('file:///opt/zhiguan-')
            for p in plugins)
-print('Parent render OK: unique objects and NodePorts; platform services, gateway, policy selectors and Wasm resources present')
+print('Parent render OK: unique objects and NodePorts; platform services, gateway, policy selectors and Wasm resources present; auth and QwenPaw reference the same Secret')
 PY
