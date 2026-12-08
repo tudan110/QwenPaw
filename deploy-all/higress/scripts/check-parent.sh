@@ -54,13 +54,9 @@ for svc, deploy in [('gateway', 'cnos-iomp-inoe-system-gateway'),
                     ('cnos-iomp-inoe-system-auth', 'cnos-iomp-inoe-system-auth'),
                     ('higress-gateway', 'higress-gateway')]:
     assert services[svc]['selector'].items() <= pods[deploy]['metadata']['labels'].items(), svc
-mcp_policy, = [d for d in docs if d['kind'] == 'NetworkPolicy' and d['metadata']['name'] == 'qwenpaw-mcp-gateway']
-base_policy, = [d for d in docs if d['kind'] == 'NetworkPolicy' and d['metadata']['name'] == 'qwenpaw']
-gateway_rule, = [r for r in base_policy['spec']['egress'] if {'protocol': 'TCP', 'port': 8080} in r['ports']]
-assert gateway_rule['to'][0]['podSelector']['matchLabels'].items() <= pods['cnos-iomp-inoe-system-gateway']['metadata']['labels'].items()
-for rule, deploy in zip(mcp_policy['spec']['egress'], ['higress-gateway', 'cnos-iomp-inoe-system-auth'], strict=True):
-    assert rule['to'][0]['podSelector']['matchLabels'].items() <= pods[deploy]['metadata']['labels'].items(), deploy
-assert mcp_policy['spec']['podSelector']['matchLabels'].items() <= pods['qwenpaw']['metadata']['labels'].items()
+assert services['qwenpaw']['type'] == 'ClusterIP'
+assert not any(d['kind'] == 'NetworkPolicy' and d['metadata']['name'] in
+               {'qwenpaw', 'qwenpaw-mcp-gateway'} for d in docs), 'unexpected bundled QwenPaw NetworkPolicy'
 app, = pods['qwenpaw']['spec']['containers']
 env = {e['name']: e for e in app['env']}
 assert len(env) == len(app['env']), 'duplicate QwenPaw environment variable'
@@ -80,5 +76,5 @@ assert services['higress-gateway']['type'] == 'ClusterIP'
 assert pods['higress-gateway']['spec']['containers'][0]['image'].split(':')[-1].startswith('2.2.3-zg-')
 assert all(p['spec']['failStrategy'] == 'FAIL_CLOSE' and p['spec']['url'].startswith('file:///opt/zhiguan-')
            for p in plugins)
-print('Parent render OK: unique objects and NodePorts; platform services, gateway, policy selectors and Wasm resources present; auth and QwenPaw reference the same Secret')
+print('Parent render OK: unique objects and NodePorts; platform services, gateway and Wasm resources present; auth and QwenPaw reference the same Secret')
 PY

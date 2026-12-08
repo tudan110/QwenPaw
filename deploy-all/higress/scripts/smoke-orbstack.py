@@ -94,7 +94,7 @@ def check():
         assert 'queryHistoricalAlarms' in names, f'expected alarm tool missing ({len(names)} tools returned)'
         print(f'PASS Higress → QwenPaw missing/invalid key rejection; MCP initialize and tools/list ({len(names)} alarm tools)')
 
-    # This direction uses service DNS and the actual QwenPaw pod NetworkPolicy.
+    # This direction uses service DNS from the actual QwenPaw pod.
     pod_check = r"""
 import json, os
 from pathlib import Path

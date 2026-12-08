@@ -13,7 +13,6 @@
 
 融合版交给 `cnos-iomp` 时，按 [Higress 离线交付说明](../higress/README.md) 组装同版本的五个离线镜像和校验清单；不要只交 `.tgz`，也不要用此目录下只导入两个应用镜像的 `deploy-offline.sh` 部署新版。
 
-## QwenPaw 出站策略
+## QwenPaw 网络策略
 
-- DNS 默认只放行 `kube-system` 中 `k8s-app` 为 `kube-dns` 或 `coredns` 的 Pod，端口为 UDP/TCP 53。自定义 DNS 标签时，设置 `qwenpaw.networkPolicy.dns.podSelector` 替换默认选择器；由 `cnos-iomp` 部署时再加 `cnos-inoe-agent.` 前缀。升级后如果仍保留旧的显式 DNS 选择器，需要移除或更新该覆盖。NodeLocal DNSCache 等部署应按现场网络实现配置并验证，不套用默认 Pod 选择器。
-- QwenPaw 基础策略默认放行到同命名空间内智观网关 Pod 的 TCP 8080，与 `zhiguanMcp.enabled` 无关。网关选择器和端口沿用 `qwenpaw.zhiguanMcp.platformGateway`，不需要这条规则时可设置 `qwenpaw.networkPolicy.platformGateway.enabled: false`。
+从 `cnos-inoe-agent 1.1.5` 起，Chart 不再创建 `qwenpaw` 和 `qwenpaw-mcp-gateway` NetworkPolicy。QwenPaw Service 默认仍为 `ClusterIP`，应用鉴权不变。模型 API 的访问由目标环境的 DNS、出口和现有网络策略决定；需要隔离的现场可自行维护 NetworkPolicy。旧 `qwenpaw.networkPolicy` values 不再生效。
