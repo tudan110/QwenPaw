@@ -16,3 +16,5 @@
 ## QwenPaw 网络策略
 
 从 `cnos-inoe-agent 1.1.5` 起，Chart 不再创建 `qwenpaw` 和 `qwenpaw-mcp-gateway` NetworkPolicy。QwenPaw Service 默认仍为 `ClusterIP`，应用鉴权不变。模型 API 的访问由目标环境的 DNS、出口和现有网络策略决定；需要隔离的现场可自行维护 NetworkPolicy。旧 `qwenpaw.networkPolicy` values 不再生效。
+
+`cnos-inoe-agent 1.1.6` 支持由父包安装脚本选择的[可信内网 HTTP MCP 入口](../higress/README.md#无证书的可信内网入口)。未选择时不开放额外端口。

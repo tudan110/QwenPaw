@@ -12,7 +12,7 @@ import yaml
 
 ROOT = Path(__file__).parents[3]
 CHART = ROOT / "deploy-all/qwenpaw/helm/qwenpaw"
-BUNDLE = ROOT / "deploy-all/helm/cnos-inoe-agent-1.1.5.tgz"
+BUNDLE = ROOT / "deploy-all/helm/cnos-inoe-agent-1.1.6.tgz"
 
 
 def render(chart: Path = CHART, *args: str) -> list[dict]:
@@ -230,3 +230,49 @@ def test_image_excludes_credentials_and_drops_root_after_install() -> None:
         ["sh", "-n", str(ROOT / "deploy-all/qwenpaw/entrypoint.sh")],
         check=True,
     )
+
+
+def test_managed_intranet_mcp_uses_single_port_and_exact_path() -> None:
+    opts = (
+        "--set-string", "global.zhiguanMcpIntranet.host=192.168.160.211",
+        "--set-string", "global.zhiguanMcpIntranet.nodePort=31081",
+    )
+    docs = render(BUNDLE, *opts)
+    by_name = {(doc["kind"], doc["metadata"]["name"]): doc for doc in docs}
+    assert by_name["Service", "higress-gateway"]["spec"]["type"] == "ClusterIP"
+    name = "zhiguan-mcp-intranet"
+    service = by_name["Service", name]["spec"]
+    assert service["externalTrafficPolicy"] == "Local"
+    assert service["type"] == "NodePort"
+    assert service["ports"][0]["nodePort"] == 31081
+    proxy = by_name["DaemonSet", name]["spec"]["template"]["spec"]
+    assert proxy["containers"][0]["image"] == "digital-workforce-portal:0.1.0"
+    cfg = by_name["ConfigMap", name]["data"]["nginx.conf"]
+    assert "location = /mcp-servers/zhiguan" in cfg
+    assert "location / { return 404; }" in cfg
+    assert "proxy_set_header X-API-Key $http_x_api_key;" in cfg
+    assert "proxy_buffering off;" in cfg
+    assert "deny all;" in cfg
+    qwen = resource(docs, "Deployment")
+    env = qwen["spec"]["template"]["spec"]["containers"][0]["env"]
+    assert {item["value"] for item in env if item["name"] == "QWENPAW_MCP_PUBLIC_BASE_URL"} == {
+        "http://192.168.160.211:31081",
+    }
+    assert all(doc["metadata"]["name"] != name for doc in render(BUNDLE))
+    https = render(BUNDLE, "--set-string", "qwenpaw.zhiguanMcp.publicBaseUrl=https://mcp.example.test")
+    assert all(doc["metadata"]["name"] != name for doc in https)
+
+
+@pytest.mark.parametrize(
+    "override,error",
+    [
+        ("global.zhiguanMcpIntranet.host=8.8.8.8", "RFC1918"),
+        ("global.zhiguanMcpIntranet.host=192.168.1.299", "RFC1918"),
+        ("global.zhiguanMcpIntranet.nodePort=31080", "requires host"),
+        ("global.zhiguanMcpIntranet.host=10.1.2.3,global.zhiguanMcpIntranet.nodePort=80", "30000"),
+        ("qwenpaw.zhiguanMcp.publicBaseUrl=http://192.168.1.1:31080", "must use HTTPS"),
+    ],
+)
+def test_invalid_intranet_mcp_configuration_is_rejected(override: str, error: str) -> None:
+    with pytest.raises(AssertionError, match=error):
+        render(BUNDLE, "--set-string", override)

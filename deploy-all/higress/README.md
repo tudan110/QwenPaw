@@ -24,8 +24,14 @@
 
 - **平台版本**：与平台团队确认目标环境的 `inoe-system-auth` 和 `inoe-system-admin` 已包含交付包第 1 部分的平台改动。至少验证 `POST /inner/token-by-username`、`GET /inner/user-status`，以及平台用户信息/菜单链路；认证 Deployment 已就绪不代表这些接口已经上线。签票共享密钥必须由同一保密来源注入平台配置 `zhiguan.inner-token.secret` 和 QwenPaw 引用的 Secret；不在 Chart、交付压缩包或日志中保存明文。
 - **保留原网页登录**：MCP 内部签票不要求启用 `sso.login.enabled`。`.211` 实测平台 auth 镜像内的 `NV202611201000__beta_tyzg_system_auth.yml` 会在启动时向 Nacos 发布 `sso.login.enabled: true`；因此不能把一次性修改 Nacos 或 Helm 静态渲染通过当作登录回归。先由平台维护方确认本地账号登录环境如何持久保留 `false`（包含配置迁移），在隔离的 `cnos-iomp` 环境用同版平台镜像验证首装和重启后真实账号仍可登录，再验证个人 MCP Key。不要在生产上通过关闭整套配置迁移、修改迁移记录或重复重启来试错。
-- **客户端入口**：由部署方配置 TeleAgent 可访问的 HTTPS 地址，并将 `/mcp-servers/zhiguan` 路由到 `higress-gateway`；然后将该 HTTPS 基址写入 `cnos-inoe-agent.qwenpaw.zhiguanMcp.publicBaseUrl`。不要把 Portal 页面的主机和 `31080` 当成实际网关地址。只设置 `publicBaseUrl` 不会创建路由，也不能证明该地址可达。
-- **按顺序验收**：先在集群内用真实的短期测试 Key 检查 `initialize`、`tools/list` 和一项只读 `tools/call`，再从 TeleAgent 所在网络通过 HTTPS 复测。按交付包验收手册继续验证有权限/无权限用户、撤销 Key，以及停用账号后的行为。业务接口的权限验证需要各业务仓库的对应版本，不能用本机模拟数据或内部网关 Key 代替。
+- **客户端入口**：正式 HTTPS 模式由部署方把 `/mcp-servers/zhiguan` 路由到 `higress-gateway`，并将实际 HTTPS 基址填入 `cnos-inoe-agent.qwenpaw.zhiguanMcp.publicBaseUrl`；单独填 URL 不会创建路由。无证书的可信内网可选择下文的托管 HTTP 模式，不要求域名。HTTPS 和托管 HTTP 模式二选一。
+- **按顺序验收**：先在集群内用真实的短期测试 Key 检查 `initialize`、`tools/list` 和一项只读 `tools/call`，再从 TeleAgent 所在网络通过配置的入口复测。继续验证权限隔离、撤销 Key、停用账号。业务权限验证需要各业务仓库的对应版本，不能用本机模拟数据或内部网关 Key 代替。
+
+### 无证书的可信内网入口
+
+由父包的一键安装传入 `MCP_INTRANET_IP`（固定的、TeleAgent 可访问的节点 RFC1918 IPv4）和可选 `MCP_INTRANET_NODE_PORT`（默认 `31080`）。Chart 通过同一组 values 创建专用 HTTP NodePort 和生成 `publicBaseUrl`，不改变 Portal、QwenPaw、Higress 的原有 Service。代理沿用已交付的 Portal 镜像，不使用 Portal 的网页配置，不增加镜像；仅转发精确路径 `/mcp-servers/zhiguan`，其他路径返回 `404`，保留个人 `X-API-Key` 和 MCP 流式响应。
+
+不启用时不创建入口。HTTP 明文传输 Key，仅用于可信内网；部署方仍须在外层防火墙限制访问网段，不能转发到公网。入口过滤 RFC1918 客户端地址，且 NodePort 使用本地转发保留客户端源 IP；所选节点须有代理 Pod 和预加载镜像。已有 HTTPS 地址时先清空旧 `publicBaseUrl`（含旧 global 覆盖）。已有托管 HTTP 配置的升级会复用历史 values；停用时显式将 `global.zhiguanMcpIntranet` 设为 `null`，并移除安装参数。
 
 ## 从本仓库构建 AMD64
 

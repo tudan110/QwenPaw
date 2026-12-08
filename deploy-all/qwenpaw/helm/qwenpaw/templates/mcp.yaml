@@ -1,3 +1,6 @@
+{{- if and (include "qwenpaw.mcpIntranetBaseUrl" .) (not .Values.zhiguanMcp.enabled) -}}
+{{- fail "intranet HTTP requires qwenpaw.zhiguanMcp.enabled" -}}
+{{- end -}}
 {{- if .Values.zhiguanMcp.enabled -}}
 {{- $saved := lookup "v1" "Secret" .Release.Namespace "zg-mcp-gateway" -}}
 {{- $gateway := randAlphaNum 48 -}}
@@ -14,8 +17,8 @@
 {{- if not (regexMatch "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" $platform.service) -}}
   {{- fail "zhiguanMcp.platformGateway.service must be a Service DNS label" -}}
 {{- end -}}
-{{- if and $mcp.publicBaseUrl (not (hasPrefix "https://" $mcp.publicBaseUrl)) -}}
-  {{- fail "zhiguanMcp.publicBaseUrl must use HTTPS" -}}
+{{- if and $mcp.publicBaseUrl (not (hasPrefix "https://" $mcp.publicBaseUrl)) (ne $mcp.publicBaseUrl (include "qwenpaw.mcpIntranetBaseUrl" .)) -}}
+  {{- fail "zhiguanMcp.publicBaseUrl must use HTTPS unless using the managed intranet HTTP endpoint" -}}
 {{- end -}}
 apiVersion: v1
 kind: Secret
