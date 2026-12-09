@@ -89,6 +89,13 @@ export function getInoeFrontendOrigin(): string {
 const GUARD_ALLOWLIST_EXACT = new Set(["/sso/callback"]);
 const GUARD_ALLOWLIST_PREFIX = ["/sso/callback", "/embed/"];
 
+export function isKnowledgeBaseEmbedLocation({ pathname, search }: Pick<
+  Location, "pathname" | "search"
+>): boolean {
+  return pathname.endsWith("/embed/knowledge-base") ||
+    new URLSearchParams(search).get("embed") === "knowledge-base";
+}
+
 function parseBool(value: string | undefined | null): boolean {
   if (!value) {
     return false;
@@ -152,6 +159,11 @@ function isAllowlisted(pathname: string): boolean {
   return GUARD_ALLOWLIST_PREFIX.some((prefix) => pathname.startsWith(prefix));
 }
 
+function skipsRedirectGuard(): boolean {
+  return isAllowlisted(window.location.pathname) ||
+    isKnowledgeBaseEmbedLocation(window.location);
+}
+
 // Set once we've started a re-login bounce, so concurrent 401s don't fire
 // multiple redirects. The flag is moot after navigation (page unloads).
 let reloginTriggered = false;
@@ -167,7 +179,7 @@ function canCheckSession(): boolean {
   if (!isSsoEnabled() || !isAuthenticated()) {
     return false;
   }
-  if (isAllowlisted(window.location.pathname)) {
+  if (skipsRedirectGuard()) {
     return false;
   }
   return true;
@@ -203,7 +215,7 @@ export async function triggerSsoRelogin(): Promise<void> {
   if (!isSsoEnabled()) {
     return;
   }
-  if (isAllowlisted(window.location.pathname)) {
+  if (skipsRedirectGuard()) {
     clearSessionWithoutRedirect();
     return;
   }
@@ -350,6 +362,24 @@ export function setupSsoSessionMonitor(): () => void {
   };
 }
 
+// Empty body lets the server prefer the current INOE cookie over any cached
+// Portal session, which may belong to a previous INOE login.
+async function loginFromBrowserCookie(): Promise<void> {
+  const result = await tokenLogin();
+  setSession({
+    token: result.access_token,
+    user: result.user,
+    expiresInSeconds: result.expires_in_seconds,
+  });
+}
+
+// Embedded views mustn't redirect or clear INOE's login cookie on failure.
+export async function ensureKnowledgeBaseEmbedSession(): Promise<void> {
+  if (isSsoEnabled()) {
+    await loginFromBrowserCookie();
+  }
+}
+
 /**
  * Bootstrap guard. Call once before rendering; await it.
  *
@@ -367,8 +397,7 @@ export async function ensureSsoLogin(): Promise<boolean> {
   if (!isSsoEnabled()) {
     return true;
   }
-  const pathname = window.location.pathname;
-  if (isAllowlisted(pathname)) {
+  if (skipsRedirectGuard()) {
     return true;
   }
   if (isAuthenticated()) {
@@ -379,12 +408,7 @@ export async function ensureSsoLogin(): Promise<boolean> {
   }
   // Not authenticated yet — try the INOE login cookie silently.
   try {
-    const result = await tokenLogin();
-    setSession({
-      token: result.access_token,
-      user: result.user,
-      expiresInSeconds: result.expires_in_seconds,
-    });
+    await loginFromBrowserCookie();
     return true;
   } catch (error) {
     if ((error as { status?: number })?.status === 401) {

@@ -48,18 +48,19 @@ function createStorage() {
   };
 }
 
-function setupBrowserEnv(options?: { pathname?: string; hidden?: boolean }) {
+function setupBrowserEnv(options?: { pathname?: string; search?: string; hidden?: boolean }) {
   const localStorage = createStorage();
   const listeners = new Map<string, Set<(event?: any) => void>>();
   const pathname = options?.pathname ?? "/";
   const hidden = options?.hidden ?? false;
+  const search = options?.search ?? "";
   const locationState = {
-    href: `http://portal.local:30083${pathname}`,
+    href: `http://portal.local:30083${pathname}${search}`,
     origin: "http://portal.local:30083",
     protocol: "http:",
     hostname: "portal.local",
     pathname,
-    search: "",
+    search,
   };
 
   const document = {
@@ -247,6 +248,76 @@ test("triggerSsoRelogin only clears local state on allowlisted paths", async () 
     locationState.href,
     "http://portal.local:30083/embed/knowledge-base",
   );
+});
+
+test("knowledge embed opens with a cookie exchange even without a Portal session", async () => {
+  setupBrowserEnv({ pathname: "/embed/knowledge-base" });
+  assert.equal(getSession(), null);
+  const calls: string[] = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push(String(url));
+    assert.equal(init?.method, "POST");
+    assert.equal(init?.body, "{}");
+    return Response.json({
+      access_token: "qp1.embedded",
+      user: { username: "inoe-user" },
+      expires_in_seconds: 300,
+    });
+  };
+
+  assert.equal(await sso.ensureSsoLogin(), true);
+  assert.deepEqual(calls, []);
+  await sso.ensureKnowledgeBaseEmbedSession();
+  assert.deepEqual(calls, ["/portal-api/sso/token-login"]);
+  assert.equal(getSession()?.token, "qp1.embedded");
+});
+
+test("knowledge embed takes the current INOE cookie over a cached Portal identity", async () => {
+  setupBrowserEnv({ pathname: "/embed/knowledge-base" });
+  setSession({ token: "qp1.old", user: { username: "old-user" }, expiresInSeconds: 60 });
+  globalThis.fetch = async (_url, init) => {
+    assert.equal(init?.body, "{}");
+    return Response.json({
+      access_token: "qp1.current",
+      user: { username: "current-user" },
+      expires_in_seconds: 300,
+    });
+  };
+
+  await sso.ensureKnowledgeBaseEmbedSession();
+  assert.equal(getSession()?.token, "qp1.current");
+  assert.equal(getSession()?.user.username, "current-user");
+});
+
+for (const [pathname, search] of [
+  ["/embed/knowledge-base", ""],
+  ["/published/embed/knowledge-base", ""],
+  ["/", "?embed=knowledge-base"],
+]) {
+  test(`knowledge embed ${pathname}${search} doesn't redirect or clear INOE cookies on exchange failure`, async () => {
+    const { locationState } = setupBrowserEnv({ pathname, search });
+    const startingUrl = locationState.href;
+    const calls: string[] = [];
+    globalThis.fetch = async (url) => {
+      calls.push(String(url));
+      return Response.json({ detail: "缺少 INOE 登录凭证" }, { status: 401 });
+    };
+
+    assert.equal(sso.isKnowledgeBaseEmbedLocation(locationState), true);
+    assert.equal(await sso.ensureSsoLogin(), true);
+    await assert.rejects(sso.ensureKnowledgeBaseEmbedSession(), { status: 401 });
+    await sso.triggerSsoRelogin();
+    assert.deepEqual(calls, ["/portal-api/sso/token-login"]);
+    assert.equal(locationState.href, startingUrl);
+    assert.equal(getSession(), null);
+  });
+}
+
+test("knowledge embed skips token exchange when SSO is disabled", async () => {
+  const { windowObj } = setupBrowserEnv({ pathname: "/embed/knowledge-base" });
+  windowObj.__PORTAL_RUNTIME_CONFIG__.ssoEnabled = false;
+  globalThis.fetch = async () => assert.fail("unexpected network request");
+  await sso.ensureKnowledgeBaseEmbedSession();
 });
 
 test("setupSsoSessionMonitor reacts to storage logout from another tab", async () => {
