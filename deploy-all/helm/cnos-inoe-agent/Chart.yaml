@@ -1,14 +1,16 @@
 apiVersion: v2
-name: cnos-inoe-agent
-description: CNOS Inoe Agent - 包含 portal 和 qwenpaw 的完整部署
-type: application
-version: 1.0.0
-appVersion: "0.1.0"
-
+appVersion: 0.1.0
 dependencies:
-  - name: digital-workforce-portal
-    version: "1.0.0"
-    repository: "file://charts/digital-workforce-portal"
-  - name: qwenpaw
-    version: "1.0.0"
-    repository: "file://charts/qwenpaw"
+- name: digital-workforce-portal
+  repository: file://charts/digital-workforce-portal
+  version: 1.0.1
+- name: qwenpaw
+  repository: file://charts/qwenpaw
+  version: 1.0.2
+- name: higress
+  repository: file://charts/higress
+  version: 2.2.3
+description: 'CNOS Inoe Agent: Portal, QwenPaw and Higress MCP'
+name: cnos-inoe-agent
+type: application
+version: 1.1.6

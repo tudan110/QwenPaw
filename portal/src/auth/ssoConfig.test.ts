@@ -178,6 +178,58 @@ test("checkSsoSession clears the local session and redirects on 401", async () =
   );
 });
 
+test("stale cached session adopts a fresh INOE cookie without clearing it", async () => {
+  // 用户在 30081 退出后重新登录：门户缓存的会话还绑着旧的 INOE 令牌（已失效），
+  // 但同主机的 INOE 登录 cookie 已经是新令牌。不能清掉这个 cookie（会把 30081 也踢下线），
+  // 应当以当前 cookie 为准重新换票。
+  const { locationState } = setupBrowserEnv();
+  setSession({
+    token: "qp1.stale",
+    user: { username: "zhiguan" },
+    expiresInSeconds: 60,
+  });
+
+  const calls: Array<{ url: string; body: any }> = [];
+  globalThis.fetch = async (input: any, init?: any) => {
+    const url = String(input);
+    const body = init?.body ? JSON.parse(String(init.body)) : {};
+    calls.push({ url, body });
+    if (url.includes("/sso/clear-login-cookie")) {
+      return new Response(JSON.stringify({ cleared: true }), {
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    if (!body.token) {
+      // 不带旧会话：后端用浏览器当前的 INOE cookie（新令牌）换票
+      return new Response(
+        JSON.stringify({
+          access_token: "qp1.fresh",
+          user: { username: "zhiguan" },
+          expires_in_seconds: 600,
+        }),
+        { headers: { "Content-Type": "application/json" } },
+      );
+    }
+    return new Response(JSON.stringify({ detail: "INOE 登录态无效或已过期" }), {
+      status: 401,
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+
+  const ok = await sso.checkSsoSession(true);
+  assert.equal(ok, true);
+  assert.equal(getSession()?.token, "qp1.fresh");
+  assert.equal(
+    calls.some((call) => call.url.includes("/sso/clear-login-cookie")),
+    false,
+  );
+  const logins = calls.filter((call) => call.url.includes("/sso/token-login"));
+  assert.equal(logins.length, 2);
+  assert.equal(logins[0].body.token, "qp1.stale");
+  assert.equal(logins[1].body.token, undefined);
+  assert.equal(locationState.href, "http://portal.local:30083/");
+});
+
 test("triggerSsoRelogin only clears local state on allowlisted paths", async () => {
   const { locationState } = setupBrowserEnv({
     pathname: "/embed/knowledge-base",

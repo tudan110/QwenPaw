@@ -248,6 +248,7 @@ def test_extract_user_ruoyi_getinfo_drops_secrets() -> None:
         "nickName": "智观",
         "phonenumber": "189*****999",
         "deptId": "1",
+        "aiAdmin": True,
     }
     # The whitelist is the security boundary — no secrets leak through.
     assert "password" not in user

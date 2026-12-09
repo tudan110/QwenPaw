@@ -1,0 +1,91 @@
+# MCP Server「alarm」工具源文件（由 81 导出转换，2026-11-27）。
+# 改这里，再跑 ../render.py；不要去 Higress 控制台手改。维护规范见 MAINTAINING.md。
+server:
+  name: alarm
+  description: 告警
+tools:
+- args:
+  - description: 资源分类
+    enum:
+    - 数据库
+    - 网络设备
+    - 中间件
+    - 操作系统
+    - 计算资源
+    name: alarmClassType
+    position: query
+    type: string
+  - description: 告警级别，多个值可逗号分隔，例如 1,2,3,4
+    name: alarmSeverity
+    position: query
+    type: string
+  - description: 告警唯一 ID
+    name: alarmuniqueid
+    position: query
+    type: string
+  - description: 查询开始时间，格式 YYYY-MM-DD HH:MM:SS
+    name: beginTime
+    position: query
+    required: true
+    type: string
+  - description: 查询结束时间，格式 YYYY-MM-DD HH:MM:SS
+    name: endTime
+    position: query
+    required: true
+    type: string
+  - description: 是否已清除，0 表示活动告警，1 表示已清除
+    name: isClear
+    position: query
+    type: string
+  - description: 网元管理 IP
+    name: neIp
+    position: query
+    type: string
+  - description: 页码
+    name: pageNum
+    position: query
+    type: integer
+  - description: 每页数量
+    name: pageSize
+    position: query
+    type: integer
+  - description: 关键字模糊搜索，可匹配资源名、IP、标题等
+    name: queryKey
+    position: query
+    type: string
+  - description: 排序方式，通常传 1
+    name: sortType
+    position: query
+    type: integer
+  description: '查询告警列表 - 查询告警列表，支持时间范围、分页、级别、活动状态、资源分类、IP、关键字等筛选。
+
+    注意：
+
+    1. beginTime / endTime 必填
+
+    2. 当前活动告警使用 isClear=0
+
+    3. 当前接口不支持 neId 直接过滤
+
+    '
+  name: queryHistoricalAlarms
+  requestTemplate:
+    method: GET
+    url: '{{platform}}/resource/alarm/statistics/hisAlarmList'
+  responseTemplate:
+    prependBody: "# API Response Information\n\nBelow is the response from an API call. To help you understand the data, I've\
+      \ provided:\n\n1. A detailed description of all fields in the response structure\n2. The complete API response\n\n##\
+      \ Response Structure\n\n> Content-Type: application/json\n\n- **code**:  (Type: integer)\n- **msg**:  (Type: string)\n\
+      - **rows**:  (Type: array)\n  - **rows[].alarmclass**: 告警类别 (Type: string)\n  - **rows[].alarmregion**: 告警区域 (Type:\
+      \ string)\n  - **rows[].alarmseverity**: 告警级别，1-紧急，2-严重，3-普通，4-预警 (Type: integer)\n  - **rows[].alarmstatus**: 告警状态，0-自动清除，1-活跃，2-同步清除，3-手工清除\
+      \ (Type: integer)\n  - **rows[].alarmtitle**: 告警标题 (Type: string)\n  - **rows[].alarmuniqueid**: 告警唯一标识 (Type: string)\n\
+      \  - **rows[].canceltime**: 清除时间 (Type: string)\n  - **rows[].devId**: 当前告警对应资源 ID (Type: integer)\n  - **rows[].devName**:\
+      \ 设备名称 (Type: string)\n  - **rows[].eventlasttime**: 最后发生时间 (Type: string)\n  - **rows[].eventtime**: 告警发生时间 (Type:\
+      \ string)\n  - **rows[].isOrder**: 排序标志 (Type: string)\n  - **rows[].manageIp**: 管理 IP (Type: string)\n  - **rows[].speciality**:\
+      \ 专业分类 (Type: string)\n- **total**:  (Type: integer)\n\n## Original Response"
+  x-zhiguan:
+    menus:
+    - 告警中心
+    external: true
+    owner: inoe-web（inoe-web-res 告警）
+    write: false

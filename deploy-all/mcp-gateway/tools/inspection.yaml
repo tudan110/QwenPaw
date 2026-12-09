@@ -1,0 +1,117 @@
+# MCP Server「inspection」工具源文件（由 81 导出转换，2026-11-27）。
+# 改这里，再跑 ../render.py；不要去 Higress 控制台手改。维护规范见 MAINTAINING.md。
+server:
+  name: inspection
+  description: 巡检
+tools:
+- args:
+  - description: ''
+    name: endTime
+    position: body
+    type: string
+  - description: ''
+    items:
+      type: object
+    name: mulRes
+    position: body
+    required: true
+    type: array
+  - description: ''
+    items:
+      type: string
+    name: queryKeys
+    position: body
+    required: true
+    type: array
+  - description: 查询类型；非 0 时通常需要时间范围
+    name: queryType
+    position: body
+    required: true
+    type: string
+  - description: ''
+    name: startTime
+    position: body
+    type: string
+  description: 批量查询资源指标值
+  name: getMetricData
+  requestTemplate:
+    headers:
+    - key: Content-Type
+      value: application/json
+    method: POST
+    url: '{{platform}}/resource/pm/getMetricData'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 自动巡检
+    external: true
+    owner: inoe-web（inoe-web-res 巡检）/ inoe-system
+    write: false
+- args:
+  - description: ''
+    name: metricType
+    position: body
+    required: true
+    type: string
+  - description: ''
+    name: pageNum
+    position: body
+    type: integer
+  - description: ''
+    name: pageSize
+    position: body
+    type: integer
+  description: 查询资源指标定义
+  name: getMetricDefinitions
+  requestTemplate:
+    headers:
+    - key: Content-Type
+      value: application/json
+    method: POST
+    url: '{{platform}}/resource/resource/threshold/getMetricDefinitions'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 自动巡检
+    external: true
+    owner: inoe-web（inoe-web-res 巡检）/ inoe-system
+    write: false
+- args:
+  - description: ''
+    name: dictType
+    position: query
+    required: true
+    type: string
+  description: 查询字典数据
+  name: listDictionaryData
+  requestTemplate:
+    method: GET
+    url: '{{platform}}/admin/dict/data/list'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 自动巡检
+    external: true
+    owner: inoe-web（inoe-web-res 巡检）/ inoe-system
+    write: false
+- args:
+  - description: ''
+    name: pageNum
+    position: query
+    type: integer
+  - description: ''
+    name: pageSize
+    position: query
+    type: integer
+  description: 查询巡检规则配置
+  name: listInspectionConfigs
+  requestTemplate:
+    method: GET
+    url: '{{platform}}/resource/inspection/config/list'
+  responseTemplate: {}
+  x-zhiguan:
+    menus:
+    - 自动巡检
+    external: true
+    owner: inoe-web（inoe-web-res 巡检）/ inoe-system
+    write: false

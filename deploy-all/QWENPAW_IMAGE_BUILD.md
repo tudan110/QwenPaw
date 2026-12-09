@@ -260,55 +260,17 @@ JSON 到 Git，也不要按 `tmp*` 通配删除文件或关闭生产守护。
 4. 仅需基础离线检索时可显式 `envFrom: []`，并根据本地检索需要选择
    `KNOWLEDGE_BASE_RERANKER: heuristic`、`KNOWLEDGE_BASE_HYDE_ENABLED: "false"`；
    不是要求全部部署禁用模型功能，也不绕过运行时的管理/高危鉴权。
-5. 配置下面的网络放行规则；再用 `helm template` 检查目标 values，
-   重新打包 umbrella Chart（`bash deploy-all/helm/package-cnos-inoe-agent.sh`），
+5. 按目标环境确认 DNS 和模型 API 等必要路径可达；再用 `helm template` 检查目标 values，
+   如有 Chart 源码变更，先更新 `Chart.yaml` 版本，再重新打包 umbrella Chart
+   （`bash deploy-all/helm/package-cnos-inoe-agent.sh`），
    不要继续使用旧的 bundled tgz 或旧的秘密镜像。
 
-### 目标环境网络放行
+### 目标环境网络访问
 
-`networkPolicy.enabled` 默认 true。默认仅放行同 release Portal 入站和
-kube-system 的 kube-dns TCP/UDP 53 出站；INOE、模型、MCP、审计、远程检索
-均需按现场真实 Pod 标签/命名空间或精确 CIDR、端口显式配置。标准
-NetworkPolicy **不支持域名白名单**，外部 LLM 动态地址应通过受控的固定
-出口代理或支持 FQDN 策略的 CNI 管理，不能默认放行 `0.0.0.0/0`。
-
-以下为 values 结构示意，标签、端口和文档专用 CIDR 必须替换成现场确认值：
-
-```yaml
-networkPolicy:
-  egress:
-    inoe:
-      - to:
-          - namespaceSelector:
-              matchLabels:
-                kubernetes.io/metadata.name: YOUR_INOE_NAMESPACE
-            podSelector:
-              matchLabels:
-                YOUR_INOE_LABEL_KEY: YOUR_INOE_LABEL_VALUE
-        ports:
-          - protocol: TCP
-            port: 8080 # 填 Pod 实际目标端口，而不是 NodePort
-    model:
-      - to:
-          - ipBlock:
-              cidr: 192.0.2.8/32 # 文档地址；填经确认的 LLM/出口代理地址
-        ports:
-          - protocol: TCP
-            port: 443
-    mcp: []       # 按同样 to + ports 结构填写必要对端
-    audit: []
-    retrieval: []
-    additional: []
-  ingress: []     # INOE 回调/另一个 release 的 Portal 等需显式对端 + 8088
-```
-
-一个 peer 内同时写 namespaceSelector 和 podSelector 表示 AND；不要拆成
-两个 peers 意外允许整个 namespace。默认 DNS selector 可调整；NodeLocal
-DNS、hostNetwork、Service DNAT 的 CIDR 行为依赖 CNI，须验证实际连接。
-NetworkPolicy **只有在 CNI 支持并启用 enforcement 时才生效**；还要检查
-其他策略，Kubernetes allow 规则会累加。必须验证允许对端可达、未授权
-Pod 和未放行互联网地址不可达。`networkPolicy.enabled: false` 是显式操作员
-例外，必须另有等效网络边界；本次静态/渲染测试不能证明现场 enforcement。
+`cnos-inoe-agent 1.1.5` 起不再由 Chart 创建 QwenPaw NetworkPolicy，旧
+`networkPolicy` values 不再生效。默认 Service 仍为 `ClusterIP`，应用鉴权不变。
+部署方需验证 QwenPaw Pod 能解析并访问现场所需的 INOE、Higress 和模型 API；
+如现场需要额外的网络隔离，由部署方单独配置并验证。
 
 若确需后端 NodePort，显式设置 `service.type: NodePort` 和
 `service.nodePort: 30088`，同时限制入口并保留鉴权；不要仅为旧烟测放宽网络。
@@ -319,7 +281,7 @@ Pod 和未放行互联网地址不可达。`networkPolicy.enabled: false` 是显
 ### 验证与回滚
 
 发布前检查两个架构的最终镜像 `Config.User`、镜像层无 Provider/主密钥、
-非 root 启动、PVC 写入、OCR/Xvfb、受管 Skill 同步、允许与拒绝网络路径。
+非 root 启动、PVC 写入、OCR/Xvfb、受管 Skill 同步、必要网络路径。
 单元测试和 `helm lint/template` 只能验证配置/脚本，不能替代实际镜像和 CNI
 验证。Docker 直跑无 NetworkPolicy，需等效防火墙/受控出口，主机 bind mount
 也须提前提供 UID/GID 10001 的目录权限。

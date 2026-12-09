@@ -95,19 +95,7 @@ k3s/containerd 的导入与部署方式见
 
 ## Helm 部署 (k3s)
 
-```bash
-# 打包
-helm package ./deploy-all/qwenpaw/helm/qwenpaw
-
-# 安装
-helm install qwenpaw ./deploy-all/qwenpaw/helm/qwenpaw
-
-# 升级
-helm upgrade qwenpaw ./deploy-all/qwenpaw/helm/qwenpaw
-
-# 卸载
-helm uninstall qwenpaw
-```
+QwenPaw 作为 `cnos-inoe-agent` 子 Chart 随融合版交付，不单独安装。打包入口见 [Helm 目录](../helm/README.md)，集成和离线安装见 [Higress 交付说明](../higress/README.md)。
 
 ## 配置说明
 
@@ -170,8 +158,4 @@ env:
 
 ### 自定义配置
 
-创建自定义 values 文件：
-
-```bash
-helm install qwenpaw ./deploy-all/qwenpaw/helm/qwenpaw -f my-values.yaml
-```
+在 `cnos-iomp` 的 values 中，通过 `cnos-inoe-agent.qwenpaw` 覆盖 QwenPaw 子 Chart 配置。

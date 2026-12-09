@@ -236,7 +236,11 @@ async function revalidateSession(): Promise<boolean> {
     return true;
   } catch (error) {
     if ((error as { status?: number })?.status === 401) {
-      await clearStaleSsoState();
+      // 缓存会话绑定的 INOE 令牌失效了（典型场景：用户在智观退出后又重新登录）。
+      // 这时不能先清 INOE 登录 cookie：同主机下它可能正是刚登录的新令牌，清掉会把
+      // 智观页面也一起踢下线。也不先清本地会话（会经 storage 事件让其他标签页跳登录、
+      // 同样清 cookie）。直接用浏览器当前的 INOE cookie 再换一次票（不带旧会话）；
+      // 这次也是 401，才清理并跳转登录。
       try {
         const result = await tokenLogin();
         setSession({

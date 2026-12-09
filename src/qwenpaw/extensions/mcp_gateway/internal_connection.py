@@ -1,0 +1,133 @@
+# -*- coding: utf-8 -*-
+"""30083 内部接入：启动时自动建好到智观 Higress 的 MCP 连接，不需要任何人点。
+
+* 每个 Higress MCP Server 一条连接，连接名 = 服务名（alarm、resource、order……），
+  技能里写的工具名 ``<服务名>__<工具名>``（如 ``alarm__queryHistoricalAlarms``）保持不变；
+* 只在 ``QWENPAW_MCP_INTERNAL_AGENT_ID``（默认 gateway）这个 Agent 启动时检查；
+* 请求头只放内部 key 占位符（真 key 在发请求时由 ``driver_patch.substitute_internal_key``
+  填入，不落盘）；数据权限永远是"当前对话登录人"的平台令牌；
+* 没有就建；已有就只校正地址，保留管理员设的启用/停用状态；被删了下次启动补回。
+"""
+
+from __future__ import annotations
+
+import logging
+from functools import wraps
+from typing import Any
+
+from .config import INTERNAL_KEY_PLACEHOLDER, GatewaySettings, load_settings
+
+logger = logging.getLogger(__name__)
+
+_PATCH_MARK = "_zhiguan_internal_connection_patched"
+
+
+def _ready(settings: GatewaySettings) -> bool:
+    return bool(settings.internal_key and settings.internal_mcp_base_url
+                and settings.per_user_url_prefixes and settings.internal_servers)
+
+
+def _fields(settings: GatewaySettings, server: str) -> dict[str, Any]:
+    return dict(
+        name=server,
+        description=f"智观平台 MCP（{server}），经 Higress 按当前对话人权限取数；系统自动维护。",
+        enabled=True,
+        transport="streamable_http",
+        url=settings.internal_mcp_base_url + server,
+        headers={settings.key_header: INTERNAL_KEY_PLACEHOLDER},
+    )
+
+
+async def ensure_internal_connections(service: Any, settings: GatewaySettings) -> dict[str, str]:
+    """``service`` 是 MCPConfigService。返回 {服务名: created/updated/unchanged}；未部署返回 {}。"""
+    if not _ready(settings):
+        return {}
+    from qwenpaw.app.mcp.schemas import MCPClientCreateRequest, MCPClientUpdateRequest
+
+    from qwenpaw.app.mcp.schemas import MCPAccessPolicy
+
+    existing = {c.key: c for c in await service.list_clients()}
+    outcomes: dict[str, str] = {}
+    created: list[str] = []
+    for server in settings.internal_servers:
+        fields = _fields(settings, server)
+        current = existing.get(server)
+        if current is None:
+            await service.create_client(server, MCPClientCreateRequest(**fields))
+            created.append(server)
+            outcomes[server] = "created"
+        elif current.url != fields["url"] or current.transport != "streamable_http":
+            fields.pop("enabled")  # 尊重管理员手动停用
+            await service.update_client(server, MCPClientUpdateRequest(**fields))
+            outcomes[server] = "updated"
+            if not any(str(current.url or "").startswith(p) for p in settings.per_user_url_prefixes):
+                # 原来指向别处（如 81 上手工建、指向公网 Higress 的连接）= 首次接管：
+                # 和新建一样设"全部允许"，升级后不用管理员再去改（现场零配置）。
+                created.append(server)
+        else:
+            outcomes[server] = "unchanged"
+    if created:  # 新建的 + 首次接管的
+        await _apply_initial_policy(service, created, settings.internal_policy, MCPAccessPolicy)
+    return outcomes
+
+
+async def _wait_reloads(service: Any, timeout: float = 30.0) -> None:
+    """等 create/update 触发的后台重载跑完。
+
+    核心 ``DriverManager.reload_driver`` 是"读卡片 → 连接 → 写回卡片"，在它读与写之间
+    改的配置会被旧卡片覆盖；所以要先等它跑完再改策略。"""
+    import asyncio
+
+    driver_config = getattr(service, "_driver_config", None)
+    pending = [t for t in getattr(driver_config, "_reload_tasks", ()) if not t.done()]
+    if pending:
+        await asyncio.wait(pending, timeout=timeout)
+
+
+async def _apply_initial_policy(service: Any, servers: list[str], effect: str,
+                                policy_cls: Any) -> None:
+    """首次建连接时设调用策略（默认 allow：对话里直接调用，不逐次弹确认）。
+    数据权限仍按对话人本人令牌由平台判定，工具范围由准入闸按菜单限制。"""
+    policy = policy_cls.model_validate({"default_effect": effect, "client_overrides": [],
+                                        "tool_defaults": [], "tool_overrides": []})
+    pending = list(servers)
+    for _ in range(3):
+        await _wait_reloads(service)
+        for server in pending:
+            await service.update_policy(server, policy)
+        await _wait_reloads(service)
+        get_policy = getattr(service, "get_policy", None)
+        if get_policy is None:
+            return
+        pending = [s for s in pending if (await get_policy(s)).default_effect != effect]
+        if not pending:
+            return
+    logger.warning("mcp_gateway: initial policy not applied for %s", pending)
+
+
+def install_internal_connection() -> bool:
+    """包一层 Workspace 的 driver 服务初始化：网关 Agent 起来时顺手确保内部连接存在。"""
+    from qwenpaw.app.workspace import workspace as workspace_module
+
+    original = workspace_module.create_driver_service
+    if getattr(original, _PATCH_MARK, False):
+        return True
+
+    @wraps(original)
+    async def create_driver_service(ws, service):
+        result = await original(ws, service)
+        settings = load_settings()
+        if getattr(ws, "agent_id", None) == settings.internal_agent_id:
+            try:
+                from qwenpaw.app.mcp.config_service import MCPConfigService
+
+                outcomes = await ensure_internal_connections(MCPConfigService(ws), settings)
+                logger.info("mcp_gateway: internal MCP connections %s", outcomes)
+            except Exception:  # never block agent startup
+                logger.warning("mcp_gateway: ensure internal MCP connections failed",
+                               exc_info=True)
+        return result
+
+    setattr(create_driver_service, _PATCH_MARK, True)
+    workspace_module.create_driver_service = create_driver_service
+    return True

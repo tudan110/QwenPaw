@@ -36,3 +36,11 @@ def install_security_hardening() -> None:
         check_auto_deny_coverage()
     except Exception:  # pragma: no cover - defensive
         logger.exception("security: high-risk boundary check failed")
+
+    # Higress 平台 MCP 按登录人透传令牌（只对配置的地址生效）。
+    try:
+        from qwenpaw.extensions.mcp_gateway import install_mcp_gateway
+
+        install_mcp_gateway()
+    except Exception:  # pragma: no cover - defensive
+        logger.exception("security: mcp_gateway install failed")

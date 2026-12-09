@@ -79,6 +79,7 @@ _SECURITY_KEYS = {
     "AUTH_USERNAME",
     "AUTH_PASSWORD",
     "ADMIN_INOE_USER_IDS",
+    "AI_ADMIN_PERMISSION",
     "PRODUCTION_GUARDS",
     "ALLOWED_SCRIPT_HASHES",
     "INTERNAL_API_ORIGINS",
@@ -99,6 +100,11 @@ _SECURITY_KEYS = {
     "CORS_ORIGINS",
     "ALLOWED_MEDIA_HOSTS",
 }
+from qwenpaw.extensions.mcp_gateway.config import (  # noqa: E402
+    PROTECTED_KEY_SUFFIXES as _MCP_GATEWAY_KEYS,
+)
+
+_SECURITY_KEYS |= set(_MCP_GATEWAY_KEYS)
 
 
 def protected_env_key(key: str) -> bool:
@@ -164,6 +170,9 @@ def requires_admin(method: str, path: str) -> bool:
         return True
     if path.startswith("/api/models") and path != "/api/models/active":
         return True
+    # 对外 MCP key：每个登录用户管理自己的 key，路由内校验归属；/admin/ 子树路由内校验管理员。
+    if path == "/api/portal/mcp-keys" or path.startswith("/api/portal/mcp-keys/"):
+        return False
     if method in {"GET", "HEAD", "OPTIONS"}:
         return False
     if method == "POST" and path in _USER_POST_PATHS:

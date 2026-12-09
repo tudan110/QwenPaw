@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import shlex
 import sys
 import unicodedata
@@ -114,6 +115,31 @@ def enabled() -> bool:
     }
 
 
+# 多人共用一个网关 Agent 的工作区：这些目录 / 文件存的是所有人的会话、日志、数据库，
+# 工具一律不能读写，与是否开启会话隔离无关（测试报告 H-02）。
+_SESSION_DATA_PARTS = {"sessions", "chat_traces", "dialog", "mem_session"}
+_CREDENTIAL_FILES = {"credentials.yaml", "credentials.yml", "credentials.json"}
+_DATABASE_SUFFIXES = {".db", ".sqlite", ".sqlite3"}
+TOOL_RESULTS_DIR_NAME = "tool_results"
+# 备份 / 临时副本：agent.json.bak2、config.json.backup、.x.swp、x.json.1 …（MCP 测试 N-05）
+_BACKUP_SUFFIX = re.compile(r"\.(bak\d*|backup|old|orig|save|swp|swo|tmp|\d+)$", re.IGNORECASE)
+
+
+def tool_results_owner() -> str:
+    """落盘工具结果的属主目录名：按当前登录人分开；没有登录人（定时任务等）归 ``_system``。"""
+    identity = CURRENT_IDENTITY.get()
+    user_id = str(getattr(identity, "user_id", "") or "") if identity is not None else ""
+    if not user_id:
+        return "_system"
+    digest = hashlib.sha256(f"zhiguan-tool-results:{user_id}".encode()).hexdigest()
+    return f"u_{digest[:16]}"
+
+
+def tool_results_owner_dir(base: str) -> str:
+    """``base``（工作区的 tool_results 目录）下当前登录人的子目录（测试报告 M-06）。"""
+    return str(Path(base) / tool_results_owner())
+
+
 def check_path(path_value: str) -> None:
     if not enabled():
         return
@@ -129,6 +155,28 @@ def check_path(path_value: str) -> None:
     path = (
         Path(get_current_workspace_dir() or WORKING_DIR) / candidate
     ).resolve()
+    if (
+        any(part.casefold() in _SESSION_DATA_PARTS for part in path.parts)
+        or path.name.casefold().startswith("chats.json")
+    ):
+        raise PermissionError("会话数据只能通过已授权的会话接口访问")
+    if path.name.endswith("~") or _BACKUP_SUFFIX.search(path.name):
+        # 配置等文件的备份副本（如 agent.*.weixin-migrate.bak）同样不许读（MCP 测试 N-05）
+        raise PermissionError("禁止工具访问备份文件")
+    if path.name.casefold().startswith("qwenpaw.log"):
+        raise PermissionError("禁止工具读取服务日志")
+    if path.name.casefold() in _CREDENTIAL_FILES:
+        raise PermissionError("禁止工具访问凭据文件")
+    db_name = path.name.casefold()
+    for suffix in ("-wal", "-shm", "-journal"):
+        db_name = db_name.removesuffix(suffix)
+    if Path(db_name).suffix in _DATABASE_SUFFIXES:
+        raise PermissionError("禁止工具直接访问数据库文件")
+    folded = [part.casefold() for part in path.parts]
+    if TOOL_RESULTS_DIR_NAME in folded:
+        index = folded.index(TOOL_RESULTS_DIR_NAME)
+        if len(path.parts) <= index + 1 or path.parts[index + 1] != tool_results_owner():
+            raise PermissionError("落盘的工具结果只能由本人读取")
     secret = Path(SECRET_DIR).resolve()
     if path == secret or secret in path.parents:
         raise PermissionError("禁止工具读取或修改秘密目录")
@@ -563,7 +611,7 @@ async def check_tool(name: str, params: dict[str, Any]) -> bool:
         return False
     if name.startswith("web-check-app__"):
         check_web_identifiers(params)
-    for key in ("file_path", "path", "filename"):
+    for key in ("file_path", "path", "filename", "image_path"):
         value = params.get(key)
         if not isinstance(value, str):
             continue

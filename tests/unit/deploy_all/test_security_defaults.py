@@ -12,19 +12,22 @@ import yaml
 
 ROOT = Path(__file__).parents[3]
 CHART = ROOT / "deploy-all/qwenpaw/helm/qwenpaw"
-BUNDLE = ROOT / "deploy-all/helm/cnos-inoe-agent-1.0.0.tgz"
+BUNDLE = ROOT / "deploy-all/helm/cnos-inoe-agent-1.1.6.tgz"
 
 
 def render(chart: Path = CHART, *args: str) -> list[dict]:
     helm = shutil.which("helm")
     if not helm:
         pytest.skip("helm is not installed")
+    # Only the umbrella packaging step generates MCP resources.
+    chart_args = ("--set", "zhiguanMcp.enabled=false") if chart == CHART else ()
     result = subprocess.run(
-        [helm, "template", "security-test", str(chart), *args],
-        check=True,
+        [helm, "template", "security-test", str(chart), *chart_args, *args],
+        check=False,
         capture_output=True,
         text=True,
     )
+    assert result.returncode == 0, result.stderr
     return [doc for doc in yaml.safe_load_all(result.stdout) if doc]
 
 
@@ -61,12 +64,15 @@ def test_chart_and_shipped_bundle_use_restricted_defaults(chart: Path) -> None:
         assert security["readOnlyRootFilesystem"] is True
         assert security["capabilities"]["drop"] == ["ALL"]
     app = pod["containers"][0]
-    env = {item["name"]: item["value"] for item in app["env"]}
+    env = {item["name"]: item["value"] for item in app["env"] if "value" in item}
     assert env["QWENPAW_SSO_TOKEN_REQUIRED"] == "true"
     assert env["QWENPAW_ADMIN_INOE_USER_IDS"] == "1"
     assert env["QWENPAW_INTERNAL_API_ORIGINS"] == "http://qwenpaw:8088"
     assert "QWENPAW_AUTH_ENABLED" not in env
-    assert app["envFrom"][0]["secretRef"]["optional"] is False
+    assert app["envFrom"][0]["secretRef"] == {
+        "name": "qwenpaw-runtime-secrets",
+        "optional": True,
+    }
     mounts = {item["mountPath"] for item in app["volumeMounts"]}
     assert {
         "/app/runtime",
@@ -76,91 +82,13 @@ def test_chart_and_shipped_bundle_use_restricted_defaults(chart: Path) -> None:
         "/app/working.backups",
     } <= mounts
 
-    policy = resource(documents, "NetworkPolicy")["spec"]
-    assert policy["podSelector"]["matchLabels"] == (
-        resource(documents, "Deployment")["spec"]["selector"]["matchLabels"]
-    )
-    assert policy["policyTypes"] == ["Ingress", "Egress"]
-    portal_name = "digital-workforce-portal"
-    assert policy["ingress"] == [
-        {
-            "from": [
-                {
-                    "podSelector": {
-                        "matchLabels": {
-                            "app.kubernetes.io/name": portal_name,
-                            "app.kubernetes.io/instance": "security-test",
-                        },
-                    },
-                }
-            ],
-            "ports": [{"protocol": "TCP", "port": 8088}],
-        }
-    ]
-    assert len(policy["egress"]) == 1
-    dns = policy["egress"][0]
-    assert dns["to"] == [
-        {
-            "namespaceSelector": {
-                "matchLabels": {"kubernetes.io/metadata.name": "kube-system"},
-            },
-            "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
-        }
-    ]
-    assert dns["ports"] == [
-        {"protocol": "UDP", "port": 53},
-        {"protocol": "TCP", "port": 53},
-    ]
+    assert all(doc["kind"] != "NetworkPolicy" for doc in documents)
 
 
-def test_explicit_network_peers_and_service_override(tmp_path: Path) -> None:
-    groups = ("inoe", "model", "mcp", "audit", "retrieval")
-    rules = {
-        name: [
-            {
-                "to": [
-                    {
-                        "namespaceSelector": {
-                            "matchLabels": {
-                                "kubernetes.io/metadata.name": "internal"
-                            },
-                        },
-                        "podSelector": {"matchLabels": {"app": name}},
-                    }
-                ],
-                "ports": [{"protocol": "TCP", "port": 8080 + index}],
-            }
-        ]
-        for index, name in enumerate(groups)
-    }
-    rules["additional"] = [
-        {
-            "to": [{"ipBlock": {"cidr": "192.0.2.8/32"}}],
-            "ports": [{"protocol": "TCP", "port": 443}],
-        }
-    ]
-    ingress = [
-        {
-            "from": [{"podSelector": {"matchLabels": {"app": "inoe"}}}],
-            "ports": [{"protocol": "TCP", "port": 8088}],
-        }
-    ]
-    values = tmp_path / "network-values.yaml"
-    values.write_text(
-        yaml.safe_dump(
-            {
-                "networkPolicy": {"egress": rules, "ingress": ingress},
-                "service": {"type": "NodePort", "nodePort": 30088},
-            }
-        ),
-        encoding="utf-8",
+def test_explicit_nodeport_service_override() -> None:
+    documents = render(
+        CHART, "--set", "service.type=NodePort,service.nodePort=30088"
     )
-    documents = render(CHART, "-f", str(values))
-    policy = resource(documents, "NetworkPolicy")["spec"]
-    assert policy["ingress"][1:] == ingress
-    for rule in rules.values():
-        assert rule[0] in policy["egress"]
-    assert len(policy["egress"]) == 7
     service = resource(documents, "Service")["spec"]
     assert service["type"] == "NodePort"
     assert service["ports"][0]["nodePort"] == 30088
@@ -188,22 +116,17 @@ def test_operator_can_override_default_admin_to_empty(
         for item in deployment["spec"]["template"]["spec"]["containers"][0][
             "env"
         ]
+        if "value" in item
     }
     assert env["QWENPAW_ADMIN_INOE_USER_IDS"] == ""
 
 
-def test_deny_all_and_operator_policy_opt_out() -> None:
-    denied = render(
-        CHART,
-        "--set",
-        "networkPolicy.dns.enabled=false",
-        "--set",
-        "networkPolicy.portalIngress.enabled=false",
-    )
-    policy = resource(denied, "NetworkPolicy")["spec"]
-    assert policy["ingress"] == policy["egress"] == []
-    opted_out = render(CHART, "--set", "networkPolicy.enabled=false")
-    assert all(doc["kind"] != "NetworkPolicy" for doc in opted_out)
+@pytest.mark.parametrize("chart,prefix", [(CHART, ""), (BUNDLE, "qwenpaw.")])
+def test_legacy_values_cannot_restore_removed_network_policies(
+    chart: Path, prefix: str
+) -> None:
+    documents = render(chart, "--set", f"{prefix}networkPolicy.enabled=true")
+    assert all(doc["kind"] != "NetworkPolicy" for doc in documents)
 
 
 @pytest.mark.parametrize(
@@ -307,3 +230,49 @@ def test_image_excludes_credentials_and_drops_root_after_install() -> None:
         ["sh", "-n", str(ROOT / "deploy-all/qwenpaw/entrypoint.sh")],
         check=True,
     )
+
+
+def test_managed_intranet_mcp_uses_single_port_and_exact_path() -> None:
+    opts = (
+        "--set-string", "global.zhiguanMcpIntranet.host=192.168.160.211",
+        "--set-string", "global.zhiguanMcpIntranet.nodePort=31081",
+    )
+    docs = render(BUNDLE, *opts)
+    by_name = {(doc["kind"], doc["metadata"]["name"]): doc for doc in docs}
+    assert by_name["Service", "higress-gateway"]["spec"]["type"] == "ClusterIP"
+    name = "zhiguan-mcp-intranet"
+    service = by_name["Service", name]["spec"]
+    assert service["externalTrafficPolicy"] == "Local"
+    assert service["type"] == "NodePort"
+    assert service["ports"][0]["nodePort"] == 31081
+    proxy = by_name["DaemonSet", name]["spec"]["template"]["spec"]
+    assert proxy["containers"][0]["image"] == "digital-workforce-portal:0.1.0"
+    cfg = by_name["ConfigMap", name]["data"]["nginx.conf"]
+    assert "location = /mcp-servers/zhiguan" in cfg
+    assert "location / { return 404; }" in cfg
+    assert "proxy_set_header X-API-Key $http_x_api_key;" in cfg
+    assert "proxy_buffering off;" in cfg
+    assert "deny all;" in cfg
+    qwen = resource(docs, "Deployment")
+    env = qwen["spec"]["template"]["spec"]["containers"][0]["env"]
+    assert {item["value"] for item in env if item["name"] == "QWENPAW_MCP_PUBLIC_BASE_URL"} == {
+        "http://192.168.160.211:31081",
+    }
+    assert all(doc["metadata"]["name"] != name for doc in render(BUNDLE))
+    https = render(BUNDLE, "--set-string", "qwenpaw.zhiguanMcp.publicBaseUrl=https://mcp.example.test")
+    assert all(doc["metadata"]["name"] != name for doc in https)
+
+
+@pytest.mark.parametrize(
+    "override,error",
+    [
+        ("global.zhiguanMcpIntranet.host=8.8.8.8", "RFC1918"),
+        ("global.zhiguanMcpIntranet.host=192.168.1.299", "RFC1918"),
+        ("global.zhiguanMcpIntranet.nodePort=31080", "requires host"),
+        ("global.zhiguanMcpIntranet.host=10.1.2.3,global.zhiguanMcpIntranet.nodePort=80", "30000"),
+        ("qwenpaw.zhiguanMcp.publicBaseUrl=http://192.168.1.1:31080", "must use HTTPS"),
+    ],
+)
+def test_invalid_intranet_mcp_configuration_is_rejected(override: str, error: str) -> None:
+    with pytest.raises(AssertionError, match=error):
+        render(BUNDLE, "--set-string", override)

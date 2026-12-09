@@ -28,15 +28,15 @@ HELM_TIMEOUT="${HELM_TIMEOUT:-10m}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"
 
-# --- chart 位置：优先同目录 .tgz，其次仓库内 chart 目录 ---
-if [[ -z "${CHART:-}" ]]; then
-  CHART="$(ls -1 cnos-inoe-agent-*.tgz 2>/dev/null | sort -V | tail -1 || true)"
-  [[ -z "$CHART" && -d "$SCRIPT_DIR/cnos-inoe-agent" ]] \
-    && CHART="$SCRIPT_DIR/cnos-inoe-agent"
+# This legacy installer only imports Portal and QwenPaw images.
+CHART="${CHART:-$SCRIPT_DIR/cnos-inoe-agent-1.0.0.tgz}"
+if [[ ! -e "$CHART" ]]; then
+  echo "❌ 未找到旧版 Chart：$CHART。可用 CHART=/path/to/chart 指定。" >&2
+  exit 1
 fi
-if [[ -z "$CHART" ]]; then
-  echo "❌ 未找到 chart（cnos-inoe-agent-*.tgz 或 cnos-inoe-agent/ 目录）。"
-  echo "   可用 CHART=/path/to/chart 指定。"
+CHART_META="$(helm show chart "$CHART")"
+if grep -Eq '^[[:space:]]*(-[[:space:]]+)?name:[[:space:]]+higress([[:space:]]|$)' <<< "$CHART_META"; then
+  echo "❌ 此脚本仅支持旧版双镜像包；Higress 融合版请使用 cnos-iomp 离线交付流程。" >&2
   exit 1
 fi
 

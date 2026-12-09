@@ -138,26 +138,17 @@ skillSync:
       cpu: 500m
       memory: 768Mi
 
-# 需要支持 NetworkPolicy 的 CNI；标准策略不支持按 FQDN 放行。
-# 不默认放行互联网或整个私网。按目标环境提供明确 selector/CIDR 和端口。
-networkPolicy:
+# QwenPaw is delivered as part of cnos-inoe-agent with generated MCP configuration.
+zhiguanMcp:
   enabled: true
-  portalIngress:
-    enabled: true
-  ingress: []
-  dns:
-    enabled: true
-    namespaceSelector:
-      matchLabels:
-        kubernetes.io/metadata.name: kube-system
-    podSelector:
-      matchLabels:
-        k8s-app: kube-dns
-  # 各组是原生 NetworkPolicy egress rule 列表（to + ports）。
-  egress:
-    inoe: []
-    model: []
-    mcp: []
-    audit: []
-    retrieval: []
-    additional: []
+  platformGateway:
+    service: gateway
+    port: 8080
+  platformAuth:
+    service: cnos-iomp-inoe-system-auth
+    port: 9201
+    secretName: zg-platform-inner-auth
+    secretKey: auth-inner-secret
+    required: false
+  publicBaseUrl: ''
+  browserOrigins: ''

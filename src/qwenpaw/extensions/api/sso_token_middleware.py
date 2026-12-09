@@ -2,6 +2,7 @@
 
 from urllib.parse import unquote
 from datetime import datetime, timezone
+import dataclasses
 import logging
 import sqlite3
 
@@ -47,6 +48,7 @@ _PUBLIC_ENDPOINTS = {
     ("POST", "/api/portal/sso/exchange"),
     ("POST", "/api/portal/sso/clear-login-cookie"),
 }
+_MCP_GATEWAY_AUTHZ = "/api/portal/mcp-gateway/authz"
 
 
 def _canonical_path(path: str) -> str:
@@ -130,6 +132,9 @@ class SsoTokenMiddleware:
             request.method == "OPTIONS"
             or not (path == "/api" or path.startswith("/api/"))
             or (request.method, path) in _PUBLIC_ENDPOINTS
+            # Higress ext-auth 鉴权服务：不带用户登录态，由路由自身校验网关共享密钥。
+            or path == _MCP_GATEWAY_AUTHZ
+            or path.startswith(_MCP_GATEWAY_AUTHZ + "/")
         ):
             await self.app(scope, receive, send)
             return
@@ -240,14 +245,17 @@ class SsoTokenMiddleware:
                     raise HTTPException(401, "本地访问凭据冲突")
                 if local_token:
                     identity = get_access_store().resolve(local_token)
-                    if not cached:
-                        user = await self.validator.validate(
-                            identity.inoe_token,
-                            sso_settings_store.get_userinfo_url(),
-                            use_cache=False,
-                        )
-                        if user_subject(user) != user_subject(identity.user):
-                            raise HTTPException(401, "登录身份已变化")
+                    # 每个请求都核对平台令牌（读请求走 15 秒校验缓存）：平台停用账号并踢掉
+                    # 会话后，30083 最多 15 秒内随之失效，不再等本地会话到期。
+                    user = await self.validator.validate(
+                        identity.inoe_token,
+                        sso_settings_store.get_userinfo_url(),
+                        use_cache=cached,
+                    )
+                    if user_subject(user) != user_subject(identity.user):
+                        raise HTTPException(401, "登录身份已变化")
+                    # 用平台最新返回的身份（含 AI 管理员标记），平台里改了授权十几秒内生效。
+                    identity = dataclasses.replace(identity, user=user)
                     if "X-Inoe-Token" in request.headers:
                         if token.startswith(LOCAL_TOKEN_PREFIX):
                             if token != local_token:

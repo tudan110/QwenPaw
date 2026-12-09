@@ -27,6 +27,16 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def _owner_tool_results_dir(base: str) -> str:
+    """Per-user sub-directory: users sharing one workspace must not read
+    each other's spilled tool results (see execution_policy.check_path)."""
+    try:
+        from ..extensions.security.execution_policy import tool_results_owner_dir
+    except Exception:  # pragma: no cover - extensions not installed
+        return base
+    return tool_results_owner_dir(base)
+
+
 class QwenPawOffloader:
     """Persist compressed context and tool results to disk.
 
@@ -113,10 +123,11 @@ class QwenPawOffloader:
         ``session_id`` unused — same rationale as
         :meth:`offload_context`.
         """
-        await aiofiles.os.makedirs(self._tool_results_dir, exist_ok=True)
+        target_dir = _owner_tool_results_dir(self._tool_results_dir)
+        await aiofiles.os.makedirs(target_dir, exist_ok=True)
 
         filepath = os.path.join(
-            self._tool_results_dir,
+            target_dir,
             f"{uuid.uuid4().hex}.txt",
         )
 

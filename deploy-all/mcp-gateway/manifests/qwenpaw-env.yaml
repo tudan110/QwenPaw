@@ -1,0 +1,49 @@
+# qwenpaw 容器要加的环境变量（并进 chart 的 qwenpaw env）。密钥类来自 Secret zg-mcp-gateway：
+#   kubectl -n cnos-iomp create secret generic zg-mcp-gateway \
+#     --from-literal=gateway-secret=$(openssl rand -hex 24) \
+#     --from-literal=internal-key=zgi_$(openssl rand -hex 24) \
+#     --from-literal=auth-inner-secret=<与平台 zhiguan.inner-token.secret 相同>
+- name: QWENPAW_MCP_GATEWAY_SECRET          # Higress ext-auth 带来的共享密钥
+  valueFrom: {secretKeyRef: {name: zg-mcp-gateway, key: gateway-secret}}
+- name: QWENPAW_MCP_INTERNAL_KEY            # qwenpaw 自己调 Higress 用的内部 key
+  valueFrom: {secretKeyRef: {name: zg-mcp-gateway, key: internal-key}}
+- name: QWENPAW_MCP_AUTH_INNER_SECRET       # 调平台 /inner/token-by-username 的共享密钥
+  valueFrom: {secretKeyRef: {name: zg-mcp-gateway, key: auth-inner-secret}}
+- name: QWENPAW_MCP_TOKEN_MINT_MODE         # inner（平台新接口）| oauth2（平台现有委托登录，按手机号）
+  value: inner
+- name: QWENPAW_MCP_AUTH_INNER_URL
+  value: http://inoe-system-auth-inner.cnos-iomp.svc.cluster.local:9201
+- name: QWENPAW_MCP_PUBLIC_BASE_URL         # 页面上给外部智能体看的地址（正式环境用 HTTPS）
+  value: https://<对外域名或IP>:31443
+- name: QWENPAW_MCP_EXTERNAL_SERVER
+  value: zhiguan
+- name: QWENPAW_MCP_PER_USER_URL_PREFIXES   # 这些地址的 MCP 调用按登录人透传令牌（逗号分隔）
+  value: http://higress-gateway.cnos-iomp.svc.cluster.local/mcp-servers/
+# 准入闸配置由 apply.sh 写进 ConfigMap zg-mcp-tool-gate，需挂进 qwenpaw 容器：
+#   volumes: - {name: zg-mcp-tool-gate, configMap: {name: zg-mcp-tool-gate}}
+#   volumeMounts: - {name: zg-mcp-tool-gate, mountPath: /app/mcp-gateway, readOnly: true}
+- name: QWENPAW_MCP_TOOL_GATE_FILE
+  value: /app/mcp-gateway/tool_gate.yaml
+# 内部自动建的连接（一服务一条，连接名 = 服务名，技能里的工具名不用改）。默认值如下，加了新服务要同步改：
+# - name: QWENPAW_MCP_INTERNAL_SERVERS
+#   value: alarm,resource,inspection,order,cmdb-query,cmdb-edit
+# 81 版后端必配（与 MCP 无关，但换新镜像时漏了会导致 30083 登录页不停刷新）：
+# 写登录 cookie 的请求要求浏览器 Origin 等于"协议://主机:端口"，而 portal 的 nginx 用 Host $host 转发、不带端口，
+# 所以必须把对外访问 30083 的地址登记进来（逗号分隔，含端口）。
+- name: QWENPAW_BROWSER_ORIGINS
+  value: http://<节点IP>:30083
+# MCP 调用从不借用 INOE_API_TOKEN 这类共享令牌：内部调用只带当前登录人的令牌，没有登录人就拒绝。
+# AI 管理员跟平台走（不单独维护名单）：平台超管自动是；其他人在平台「菜单管理」里建一个按钮权限
+# zhiguan:ai:admin，在「角色管理」里勾给需要的角色即可。下面可改权限标识名：
+# - name: QWENPAW_AI_ADMIN_PERMISSION
+#   value: zhiguan:ai:admin
+# QWENPAW_ADMIN_INOE_USER_IDS 仍可用作兜底名单（平台 userId，逗号分隔），新部署不需要配。
+# 可选：
+# QWENPAW_MCP_TOOL_GATE_FILE         准入闸配置文件（默认包内 tool_gate.default.yaml；建议挂 ConfigMap）
+# QWENPAW_MCP_MENU_SYSTEM            getRouters/{system}，默认取 INOE_MENU_APP_CODE（inoe）
+# QWENPAW_MCP_MENU_BASE_URL          取菜单的平台网关，默认 INOE_API_BASE_URL
+# QWENPAW_MCP_GATEWAY_ALLOWED_CIDRS  只接受这些网段调 authz（如 Pod 网段 10.42.0.0/16）
+# QWENPAW_MCP_KEY_ALLOW_PERMANENT    是否允许"永久有效"的 key，默认 true；设 false 后自定义有效期最长 _MAX_DAYS
+# QWENPAW_MCP_KEY_DEFAULT_DAYS / _MAX_DAYS / _MAX_PER_USER   默认 90 / 365 / 5
+# QWENPAW_MCP_KEY_DENY_USER_IDS      不能生成 key、也不能被签票的用户 ID（逗号分隔），默认空：超管也能用（用户 11-27 定）
+# QWENPAW_MCP_TOKEN_CACHE_SECONDS    按人缓存平台令牌，默认 1800

@@ -191,6 +191,12 @@ router.include_router(xingchen_openai_adapter_router)
 router.include_router(kunlun_openai_adapter_router)
 router.include_router(proxy_router)
 router.include_router(sso_router)
+# Higress MCP 融合：对外 key 管理 + ext-auth 鉴权服务。
+from qwenpaw.extensions.mcp_gateway.keys_api import router as mcp_keys_router  # noqa: E402
+from qwenpaw.extensions.mcp_gateway.authz_api import router as mcp_gateway_router  # noqa: E402
+
+router.include_router(mcp_keys_router)
+router.include_router(mcp_gateway_router)
 app = FastAPI(title="Portal Backend")
 FAULT_DISPOSAL_SCRIPT_TIMEOUT_SECONDS = 45
 PORTAL_REAL_ALARM_ROUTE_DEFAULT_LIMIT = 20

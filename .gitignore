@@ -166,7 +166,8 @@ deploy-all/qwenpaw/data*/
 deploy-all/qwenpaw/working/secrets/*.env
 !deploy-all/qwenpaw/working/secrets/*.env.example
 deploy-all/DEPLOY_GUIDE.md
-deploy-all/higress/
+deploy-all/higress/dist/
+deploy-all/higress-standalone/
 deploy-all/images/
 
 # 敏感知识库目录
