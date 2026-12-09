@@ -525,7 +525,7 @@ def _fallback_decision(facts: Mapping[str, Any]) -> dict[str, Any]:
     if active_total is None:
         summary = f"当前纳管 {asset_text}，当天累计告警数量暂不可得。"
     elif int(active_total) == 0 and facts.get("alarmsAvailable"):
-        summary = f"当前纳管 {asset_text}，当天查询窗口内暂未发现告警，不能据此判定系统正常。"
+        summary = f"当前纳管 {asset_text}，当天暂未发现告警。"
     else:
         summary = f"当前纳管 {asset_text}，当天累计 {int(active_total)} 条告警。"
     if issues:
@@ -677,9 +677,6 @@ def _messages_for(facts: Mapping[str, Any]) -> list[dict[str, str]]:
     context = {
         "assetTotal": facts.get("assetTotal"),
         "activeAlarmTotal": facts.get("activeAlarmTotal"),
-        "historicalAlarmTotal": facts.get("activeAlarmTotal"),
-        "alarmCountQueryScope": facts.get("alarmCountQueryScope"),
-        "alarmCountComplete": False,
         "severity": facts.get("severity"),
         "topSeverity": facts.get("topSeverity"),
         "analysisComplete": facts.get("analysisComplete"),
@@ -698,9 +695,8 @@ def _messages_for(facts: Mapping[str, Any]) -> list[dict[str, str]]:
                 "优先级依次为紧急、严重、普通、预警。issueKeys 应选择其中 TOP3至TOP5 条"
                 "（候选不足 3 条时全部选择），不得选择候选以外的告警。若候选为空，"
                 "issueKeys 必须为空、targetKey 必须为空，不得编造 TOP 或建议处理对象；"
-                "activeAlarmTotal 是兼容字段，实际表示当天时间窗内的历史累计告警，"
-                "不是全量活动告警；为 0 只能说明该窗口未发现告警，不能判定系统正常。"
-                "必须明确查询时间范围及不完整性，窗口外可能存在仍未清除的告警。"
+                "activeAlarmTotal 表示当天累计告警数；为 0 时只写当天暂未发现告警，"
+                "不推断整体健康状态。summary 不展示查询时间范围、时区或数据完整性说明。"
                 "summary 必须由你根据事实自行撰写为一段紧凑的中文运维摘要，不得套用或"
                 "改写提示词以外的固定文案。先说明“当前共纳管X个资产对象，当天累计Y条告警”"
                 "并在括号中带出紧急、严重数量；若有候选，再以“TOPN{topSeverity对应中文}告警”列出所选问题，"
@@ -781,24 +777,6 @@ def _build_response(
     if source_statuses == {"failed"}:
         status = "failed"
     summary = str(decision["summary"])
-    def query_range(scope):
-        scope = scope or {}
-        if not scope.get("startTime") or not scope.get("endTime"):
-            return "查询时间范围未提供"
-        return (
-            f"{scope['startTime']} — {scope['endTime']} "
-            f"({scope.get('timezone') or '时区未提供'})"
-        )
-
-    history_range = query_range(facts.get("alarmCountQueryScope"))
-    active_range = query_range(
-        sources.get("activeAlarms", {}).get("queryScope")
-    )
-    summary += (
-        f" 历史累计查询范围：{history_range}；"
-        f"未清除查询范围：{active_range}；均仅覆盖各自窗口，"
-        "不代表全量活动告警；空结果不能证明系统健康。"
-    )
     return {
         "generatedAt": generated_at,
         "dataAsOf": generated_at,

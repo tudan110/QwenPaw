@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
@@ -97,10 +98,7 @@ def test_fallback_empty_window_does_not_declare_global_health() -> None:
         },
     )
 
-    assert "系统运行正常" not in decision["summary"]
-    assert "查询窗口内" in decision["summary"]
-    assert "不能据此判定" in decision["summary"]
-    assert "TOP" not in decision["summary"]
+    assert decision["summary"] == "当前纳管 12 个资产对象，当天暂未发现告警。"
 
 
 def test_model_decision_requires_ip_for_selected_urgent_resource() -> None:
@@ -673,7 +671,15 @@ async def test_system_summary_uses_model_narrative_with_fact_context(
     monkeypatch.setattr(
         service.portal_monitoring_overview,
         "query_dashboard_alarm_severity",
-        lambda **_kwargs: {"code": 200, "data": {"1": 2, "2": 2, "3": 1, "4": 1}},
+        lambda **_kwargs: {
+            "code": 200,
+            "data": {"1": 2, "2": 2, "3": 1, "4": 1},
+            "queryScope": {
+                "startTime": "2026-12-09 00:00:00",
+                "endTime": "2026-12-09 23:59:59",
+                "timezone": "UTC+08:00",
+            },
+        },
     )
     monkeypatch.setattr(
         service.portal_monitoring_overview,
@@ -702,10 +708,13 @@ async def test_system_summary_uses_model_narrative_with_fact_context(
     result = await service.build_system_summary(model=narrative_model)
 
     assert observed_query["limit"] == 1000
-    assert result["summary"].startswith(generated_summary)
-    assert "不代表全量活动告警" in result["summary"]
+    assert result["summary"] == generated_summary
+    assert re.sub(r"</?span[^>]*>", "", result["summaryHtml"]) == generated_summary
+    assert result["facts"]["alarmCountQueryScope"]["timezone"] == "UTC+08:00"
     assert "TOP3至TOP5" in observed_messages[0]["content"]
+    assert "不展示查询时间范围、时区或数据完整性说明" in observed_messages[0]["content"]
     assert "mysql-01" in observed_messages[1]["content"]
+    assert "2026-12-09" not in observed_messages[1]["content"]
 
 
 @pytest.mark.asyncio
@@ -769,8 +778,7 @@ async def test_system_summary_repairs_internal_resource_id_in_model_narrative(
 
     result = await service.build_system_summary(model=model)
 
-    assert result["summary"].startswith(corrected_summary)
-    assert "空结果不能证明系统健康" in result["summary"]
+    assert result["summary"] == corrected_summary
     assert len(calls) == 2
     assert "禁止展示内部 ID" in calls[1][-1]["content"]
 
