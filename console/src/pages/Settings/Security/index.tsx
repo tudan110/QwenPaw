@@ -12,7 +12,6 @@ import {
 } from "./components";
 import { PageHeader } from "@/components/PageHeader";
 import styles from "./index.module.less";
-import { ProtectionEvidence } from "./components/ProtectionEvidence";
 import { AuditEvidence } from "./components/AuditEvidence";
 
 function SecurityPage() {
@@ -93,11 +92,6 @@ function SecurityPage() {
           activeKey={activeTab}
           onChange={setActiveTab}
           items={[
-            {
-              key: "protectionEvidence",
-              label: t("trustedEvidence.overview", "Protection overview"),
-              children: <ProtectionEvidence />,
-            },
             {
               key: "auditEvidence",
               label: t("trustedEvidence.audit", "Policy audit"),

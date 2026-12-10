@@ -14,6 +14,7 @@ from typing import Any, AsyncGenerator, Dict, Optional, Union
 
 from fastapi import (
     APIRouter,
+    Depends,
     File,
     HTTPException,
     Query,
@@ -27,6 +28,14 @@ from qwenpaw.schemas import (
     AgentRequest,
     _coerce_content_item,
 )
+from ...extensions.api.chat_isolation import (
+    authorize_chat_payload,
+    chat_scope,
+    is_reserved_session,
+    require_monitor_admin,
+    require_owned_chat,
+)
+from ...extensions.api.private_artifacts import user_artifact_root
 from ...utils.logging import LOG_FILE_PATH
 from ..agent_context import get_agent_for_request
 from ..approvals.display import approval_display_fields
@@ -46,6 +55,7 @@ router = APIRouter(prefix="/console", tags=["console"])
 class _BackgroundTask:
     """In-memory state for a background chat task."""
 
+    owner: str | None = None
     status: str = "submitted"
     started_at: Optional[float] = None
     finished_at: Optional[float] = None
@@ -203,6 +213,8 @@ async def post_console_chat(
         native_payload = _extract_session_and_payload(request_data)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
+    scope = chat_scope()
+    authorize_chat_payload(native_payload, scope)
     session_id = console_channel.resolve_session_id(
         sender_id=native_payload["sender_id"],
         channel_meta=native_payload["meta"],
@@ -210,18 +222,31 @@ async def post_console_chat(
     name, first_text = _extract_placeholder_name(
         native_payload["content_parts"],
     )
-    chat = await workspace.chat_manager.get_or_create_chat(
-        session_id,
-        native_payload["sender_id"],
-        native_payload["channel_id"],
-        name=name,
-    )
     tracker = workspace.task_tracker
+    manager = workspace.chat_manager
+    is_reconnect = (
+        request_data.get("reconnect") if isinstance(request_data, dict)
+        else getattr(request_data, "reconnect", None)
+    ) is True
+    if is_reconnect and scope is not None:
+        existing_id = await manager.get_chat_id_by_session(
+            session_id=session_id, channel="console",
+        )
+        if existing_id is None:
+            raise HTTPException(404, "会话不存在")
+        chat = await require_owned_chat(manager, existing_id, scope)
+    else:
+        chat = await manager.get_or_create_chat(
+            session_id,
+            native_payload["sender_id"],
+            native_payload["channel_id"],
+            name=name,
+        )
 
     # Kick off an LLM-backed title generation in the background when the chat
     # was just created with the truncated placeholder. This runs detached so
     # the streaming response is never blocked by title generation latency.
-    if first_text and chat.name == name:
+    if not is_reconnect and first_text and chat.name == name:
         asyncio.create_task(
             generate_and_update_title(
                 workspace=workspace,
@@ -231,14 +256,10 @@ async def post_console_chat(
             ),
         )
 
-    is_reconnect = False
-    if isinstance(request_data, dict):
-        is_reconnect = request_data.get("reconnect") is True
-
     if is_reconnect:
         queue = await tracker.attach(chat.id)
         if queue is None:
-            return
+            return StreamingResponse(iter(()), media_type="text/event-stream")
     else:
         queue, _ = await tracker.attach_or_start(
             chat.id,
@@ -292,11 +313,22 @@ async def post_console_chat_stop(
     logger.debug("[STOP API] Received stop request for chat_id=%s", chat_id)
     workspace = await get_agent_for_request(request)
 
-    # Try to stop with the provided chat_id first
+    scope = chat_scope()
+    manager = workspace.chat_manager
+    if scope is not None:
+        await require_owned_chat(manager, chat_id, scope)
+        return {"stopped": await workspace.task_tracker.request_stop(chat_id)}
+    if is_reserved_session(chat_id):
+        raise HTTPException(404, "会话不存在")
+    existing = await manager.get_chat(chat_id) if manager is not None else None
+    if existing is not None:
+        await require_owned_chat(manager, chat_id, None)
+
+    # Try a verified legacy chat UUID first, then a legacy session ID.
     logger.debug(
         "[STOP API] Got workspace, calling task_tracker.request_stop...",
     )
-    stopped = await workspace.task_tracker.request_stop(chat_id)
+    stopped = bool(existing) and await workspace.task_tracker.request_stop(chat_id)
 
     # If not found, the chat_id might be a session_id (timestamp)
     # Try to resolve it to the actual chat UUID
@@ -312,6 +344,7 @@ async def post_console_chat_stop(
                 channel="console",
             )
             if resolved_chat_id:
+                await require_owned_chat(chat_manager, resolved_chat_id, None)
                 logger.debug(
                     "[STOP API] Resolved session_id=%s to chat_id=%s",
                     chat_id[:12] if len(chat_id) >= 12 else chat_id,
@@ -342,15 +375,22 @@ async def post_console_upload(
             status_code=503,
             detail="Channel Console not found",
         )
-    media_dir = console_channel.media_dir
-    media_dir.mkdir(parents=True, exist_ok=True)
+    scope = chat_scope()
+    if scope is not None and not scope.human:
+        raise HTTPException(403, "协同任务不能上传个人附件")
+    try:
+        media_dir = user_artifact_root(console_channel.media_dir)
+        media_dir.mkdir(parents=True, exist_ok=True)
+    except PermissionError as exc:
+        raise HTTPException(403, "附件目录不可用") from exc
     data = await file.read()
     check_upload_size(data)
     safe_name = _safe_filename(file.filename or "file")
     stored_name = f"{uuid.uuid4().hex}_{safe_name}"
 
-    path = (media_dir / stored_name).resolve()
-    path.write_bytes(data)
+    path = media_dir.resolve() / stored_name
+    with path.open("xb") as upload:
+        upload.write(data)
     return {
         "url": path,
         "file_name": safe_name,
@@ -362,6 +402,7 @@ async def post_console_upload(
     "/debug/backend-logs",
     response_model=dict,
     summary="Read backend daemon logs for debug page",
+    dependencies=[Depends(require_monitor_admin)],
 )
 async def get_backend_debug_logs(
     lines: int = Query(
@@ -399,27 +440,27 @@ async def get_push_messages(
     session_id: str | None = Query(None, description="Optional session id"),
 ):
     """
-    Return pending push messages and ALL approval requests.
+    Return push messages and approval requests within the caller's scope.
 
-    Messages:
-    - With session_id: consumed messages for that session
-    - Without session_id: recent messages (all sessions, last 60s)
-
-    Approvals:
-    - Always returns ALL pending approvals across all sessions
-    - Frontend filters by current session_id for display
-    - Includes session_id in each approval for filtering
+    A scoped caller does not receive global push messages. A legacy caller
+    does not receive any namespaced messages or approvals.
     """
     from ..console_push_store import get_recent, take
     from ..approvals import get_approval_service
 
-    # Get messages (session-specific or global)
+    scope = chat_scope()
     if session_id:
+        if scope is not None:
+            session_id = scope.session_id(session_id)
+        elif is_reserved_session(session_id):
+            raise HTTPException(404, "会话不存在")
         messages = await take(session_id)
+    elif scope is not None:
+        messages = []
     else:
-        messages = await get_recent()
+        messages = await get_recent(exclude_reserved_sessions=True)
 
-    # Get ALL pending approvals (not filtered by session)
+    # Snapshot before filtering by verified root session.
     approval_svc = get_approval_service()
     # pylint: disable=protected-access
     async with approval_svc._lock:
@@ -445,12 +486,16 @@ async def get_push_messages(
             "timeout_seconds": p.timeout_seconds,
         }
         for p in all_pending
+        if (
+            scope.owns_session(p.root_session_id) if scope is not None
+            else not is_reserved_session(p.root_session_id)
+        )
     ]
 
     return {"messages": messages, "pending_approvals": approvals_data}
 
 
-@router.get("/inbox/events")
+@router.get("/inbox/events", dependencies=[Depends(require_monitor_admin)])
 async def get_inbox_events(
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
@@ -472,7 +517,7 @@ async def get_inbox_events(
     return {"events": events}
 
 
-@router.post("/inbox/read")
+@router.post("/inbox/read", dependencies=[Depends(require_monitor_admin)])
 async def post_mark_inbox_read(payload: MarkInboxReadRequest):
     from ..inbox_store import mark_all_read, mark_read
 
@@ -483,7 +528,7 @@ async def post_mark_inbox_read(payload: MarkInboxReadRequest):
     return {"updated": updated}
 
 
-@router.delete("/inbox/events/{event_id}")
+@router.delete("/inbox/events/{event_id}", dependencies=[Depends(require_monitor_admin)])
 async def delete_inbox_event(event_id: str):
     from ..inbox_store import delete_event
     from ..inbox_trace_store import delete_trace
@@ -501,7 +546,7 @@ async def delete_inbox_event(event_id: str):
     }
 
 
-@router.get("/inbox/traces/{run_id}")
+@router.get("/inbox/traces/{run_id}", dependencies=[Depends(require_monitor_admin)])
 async def get_inbox_trace(run_id: str):
     from ..inbox_trace_store import get_trace
 
@@ -551,7 +596,9 @@ async def post_console_chat_task(
         )
 
     task_id = f"task-{uuid.uuid4().hex[:12]}"
+    scope = chat_scope()
     native_payload = _extract_session_and_payload(request_data)
+    authorize_chat_payload(native_payload, scope)
     session_id = console_channel.resolve_session_id(
         sender_id=native_payload["sender_id"],
         channel_meta=native_payload["meta"],
@@ -564,6 +611,7 @@ async def post_console_chat_task(
         task_timeout = getattr(request_data, "timeout", None)
 
     bg = _BackgroundTask(
+        owner=scope.owner if scope is not None else None,
         status="running",
         started_at=time.time(),
     )
@@ -636,7 +684,8 @@ async def get_console_chat_task(task_id: str) -> dict:
     """Return the current status of a background chat task."""
     async with _bg_lock:
         bg = _bg_tasks.get(task_id)
-    if bg is None:
+    scope = chat_scope()
+    if bg is None or bg.owner != (scope.owner if scope is not None else None):
         raise HTTPException(
             status_code=404,
             detail=f"Task not found: {task_id}",

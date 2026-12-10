@@ -24,13 +24,29 @@ from fastapi import APIRouter, HTTPException, Query
 
 from qwenpaw.extensions.traceability import trace_store
 
+from .chat_isolation import chat_scope, is_reserved_session
+
 router = APIRouter(prefix="/api/portal/traces", tags=["portal", "traces"])
+
+
+def _visible_sessions():
+    scope = chat_scope()
+    return scope.owns_session if scope else _is_legacy_session
+
+
+def _is_legacy_session(session_id: str) -> bool:
+    return not is_reserved_session(session_id)
+
+
+def _require_visible_session(session_id: str) -> None:
+    if not _visible_sessions()(session_id):
+        raise HTTPException(404, "链路记录不存在")
 
 
 @router.get("/stats")
 def traces_stats() -> dict:
     """Return aggregate counts across all sessions for the header tiles."""
-    return trace_store.stats()
+    return trace_store.stats(session_filter=_visible_sessions())
 
 
 @router.get("/sessions")
@@ -46,6 +62,7 @@ def list_sessions(
     """Paginated index of sessions, freshest first."""
     return trace_store.list_sessions(
         agent_id=agent_id,
+        session_filter=_visible_sessions(),
         keyword=keyword,
         only_errors=only_errors,
         since_ts=since_ts,
@@ -67,6 +84,7 @@ def get_session(
     """
     if not session_id:
         raise HTTPException(status_code=422, detail="session_id is required")
+    _require_visible_session(session_id)
     result = trace_store.read_session(
         session_id,
         offset=offset,
@@ -92,7 +110,9 @@ def trace_trends(
     now = _time.time()
     since = now - window_s
     bucket_s = max(60, window_s // buckets)
-    index = trace_store.list_sessions(limit=500, since_ts=since)
+    index = trace_store.list_sessions(
+        limit=500, since_ts=since, session_filter=_visible_sessions(),
+    )
     rows: dict[int, dict[str, float]] = {}
     for item in index.get("items", []):
         first = float(item.get("first_event_at") or 0)
@@ -143,7 +163,9 @@ def list_spans(
     """
     wanted = ("llm_call", "tool_call") if span_type == "all" else (span_type,)
     needle = (keyword or "").strip().lower()
-    sessions = trace_store.list_sessions(limit=max_sessions).get("items", [])
+    sessions = trace_store.list_sessions(
+        limit=max_sessions, session_filter=_visible_sessions(),
+    ).get("items", [])
     spans: list[dict] = []
     for item in sessions:
         session_id = str(item.get("session_id") or "")
@@ -198,6 +220,7 @@ async def remove_session(session_id: str) -> dict:
     """Clear a single session's trace file and drop its index entry."""
     if not session_id:
         raise HTTPException(status_code=422, detail="session_id is required")
+    _require_visible_session(session_id)
     deleted = await trace_store.delete_session(session_id)
     if not deleted:
         raise HTTPException(

@@ -50,6 +50,9 @@ env:
   QWENPAW_APP_TIMEOUT_KEEP_ALIVE: "5"
   QWENPAW_DISABLED_CHANNELS: "imessage"
   QWENPAW_SSO_TOKEN_REQUIRED: "true"
+  # Enable after verifying ownership of legacy data in a staging deployment.
+  # See docs/solution-design/dev-trust-rollout.md.
+  # QWENPAW_TRUSTED_CHAT_ISOLATION: "true"
   # 仅显式 INOE 用户 ID 可管理/执行高危写操作；普通用户不会自动成为管理员。
   QWENPAW_ADMIN_INOE_USER_IDS: "1"
   QWENPAW_INTERNAL_API_ORIGINS: "http://qwenpaw:8088"

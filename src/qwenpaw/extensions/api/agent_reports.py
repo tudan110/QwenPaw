@@ -30,6 +30,8 @@ from fastapi.responses import FileResponse
 
 from qwenpaw.extensions import runtime_data_paths
 
+from .private_artifacts import user_artifact_root
+
 router = APIRouter(tags=["agent-reports"])
 
 _AGENT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -65,7 +67,14 @@ class _ResolvedReport:
 def _agent_reports_dir(agent_id: str) -> Path:
     if not _AGENT_ID_RE.match(agent_id or ""):
         raise HTTPException(status_code=400, detail="Invalid agent id")
-    return runtime_data_paths.REPORTS_DATA_DIR / agent_id
+    try:
+        base = user_artifact_root(runtime_data_paths.REPORTS_DATA_DIR)
+    except PermissionError as exc:
+        raise HTTPException(404, "Report not found") from exc
+    path = base / agent_id
+    if path.resolve() != base.resolve() / agent_id or path.is_symlink():
+        raise HTTPException(404, "Report not found")
+    return path
 
 
 def _resolve_report(agent_id: str, filename: str) -> _ResolvedReport:
@@ -78,7 +87,10 @@ def _resolve_report(agent_id: str, filename: str) -> _ResolvedReport:
             status_code=400,
             detail="Unsupported report format",
         )
-    path = (reports_dir / filename).resolve()
+    candidate = reports_dir / filename
+    if candidate.is_symlink():
+        raise HTTPException(404, "Report not found")
+    path = candidate.resolve()
     try:
         path.relative_to(reports_dir.resolve())
     except ValueError as exc:
@@ -97,6 +109,7 @@ async def list_agent_reports(agent_id: str) -> dict[str, Any]:
         for path in reports_dir.iterdir():
             if (
                 not path.is_file()
+                or path.is_symlink()
                 or path.name.startswith(".")
                 or path.suffix.lower() not in ALLOWED_REPORT_SUFFIXES
             ):
@@ -129,4 +142,5 @@ async def download_agent_report(agent_id: str, filename: str) -> FileResponse:
         ),
         filename=resolved.path.name,
         content_disposition_type="attachment",
+        headers={"Cache-Control": "private, no-store"},
     )

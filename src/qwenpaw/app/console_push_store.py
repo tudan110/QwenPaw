@@ -83,6 +83,8 @@ def _prune_expired_locked(max_age_seconds: int) -> None:
 
 async def get_recent(
     max_age_seconds: int = _MAX_AGE_SECONDS,
+    *,
+    exclude_reserved_sessions: bool = False,
 ) -> List[Dict[str, Any]]:
     """
     Return recent messages (not consumed). Drop older than max_age_seconds
@@ -93,4 +95,11 @@ async def get_recent(
 
     async with _lock:
         _prune_expired_locked(max_age_seconds)
+        if exclude_reserved_sessions:
+            from ..extensions.api.chat_isolation import is_reserved_session
+
+            return _strip_ts([
+                item for item in _list
+                if not is_reserved_session(item["session_id"])
+            ])
         return _strip_ts(_list)

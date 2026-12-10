@@ -141,8 +141,9 @@ def tool_results_owner_dir(base: str) -> str:
 
 
 def check_path(path_value: str) -> None:
-    if not enabled():
-        return
+    from qwenpaw.extensions.api.private_artifacts import check_artifact_path
+
+    guards = enabled()
     value = path_value
     for _ in range(8):
         decoded = unquote(value)
@@ -152,9 +153,11 @@ def check_path(path_value: str) -> None:
     else:
         raise PermissionError("不允许多重编码的文件路径")
     candidate = Path(unicodedata.normalize("NFC", value)).expanduser()
-    path = (
-        Path(get_current_workspace_dir() or WORKING_DIR) / candidate
-    ).resolve()
+    candidate = Path(get_current_workspace_dir() or WORKING_DIR) / candidate
+    path = candidate.resolve()
+    check_artifact_path(candidate, path)
+    if not guards:
+        return
     if (
         any(part.casefold() in _SESSION_DATA_PARTS for part in path.parts)
         or path.name.casefold().startswith("chats.json")

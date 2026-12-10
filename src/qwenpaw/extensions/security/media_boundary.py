@@ -7,11 +7,12 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from qwenpaw.constant import EnvVarLoader
+from ..api.chat_isolation import chat_isolation_enabled
 from .execution_policy import check_path, enabled
 
 
 def validate_sources(messages: list[Any]) -> None:
-    if not enabled():
+    if not enabled() and not chat_isolation_enabled():
         return
     allowed = {
         value.strip()

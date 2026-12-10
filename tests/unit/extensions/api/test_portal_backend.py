@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from qwenpaw.app.chats.models import ChatSpec
@@ -2689,3 +2690,37 @@ def test_alarm_card_candidate_text_keeps_markerless_alarm_report_for_backfill() 
         )
         == report
     )
+
+
+async def test_personal_alarm_queries_never_reuse_service_cache(monkeypatch):
+    from qwenpaw.extensions.api import inoe_settings_store
+
+    def reject_shared_cache(*_args, **_kwargs):
+        pytest.fail("Personal alarm requests must not touch the shared cache")
+
+    def query(limit):
+        return {"items": [inoe_settings_store.get_effective_token()], "limit": limit}
+
+    monkeypatch.setattr(portal_backend, "_get_cached_portal_real_alarm_payload", reject_shared_cache)
+    monkeypatch.setattr(portal_backend, "_ensure_portal_real_alarm_refresh", reject_shared_cache)
+    monkeypatch.setattr(portal_backend, "_query_visible_portal_real_alarms", query)
+
+    async def request_as(subject):
+        reset = inoe_settings_store.CURRENT_REQUEST_TOKEN.set(subject)
+        try:
+            return await portal_backend._get_visible_portal_real_alarms(2)
+        finally:
+            inoe_settings_store.CURRENT_REQUEST_TOKEN.reset(reset)
+
+    first, second = await asyncio.gather(request_as("account-a"), request_as("account-b"))
+    assert first == {"items": ["account-a"], "limit": 2}
+    assert second == {"items": ["account-b"], "limit": 2}
+    with pytest.raises(HTTPException) as missing:
+        await request_as("")
+    assert missing.value.status_code == 403
+
+    def timed_out(_limit):
+        raise asyncio.TimeoutError
+
+    monkeypatch.setattr(portal_backend, "_query_visible_portal_real_alarms", timed_out)
+    assert (await request_as("account-b"))["items"] == []

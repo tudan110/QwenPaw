@@ -42,7 +42,13 @@ def _check_path(path: Path) -> str | None:
     The sensitive-file guard is **always** enforced.
     """
     resolved = path.resolve()
+    from ...extensions.api.private_artifacts import check_artifact_path
     from ...extensions.security.execution_policy import check_path, enabled
+
+    try:
+        check_artifact_path(path, resolved)
+    except PermissionError:
+        return "SENSITIVE_FILE_BLOCKED"
 
     if enabled():
         try:
@@ -103,8 +109,8 @@ async def preview_file(
     path = Path(normalized).expanduser()
     if not path.is_absolute():
         path = Path("/" + normalized)
-    path = path.resolve()
     reason = _check_path(path)
+    path = path.resolve()
     if reason:
         raise HTTPException(status_code=403, detail=reason)
     if not path.is_file():

@@ -212,7 +212,11 @@ def _slide_names(package: zipfile.ZipFile) -> list[str]:
 
 
 def _persist(root: Path, data: bytes, format: str) -> Path:
-    directory = _workspace_path(root, "artifacts/office")
+    from .api.private_artifacts import user_artifact_root
+
+    root = root.resolve(strict=True)
+    directory = user_artifact_root(root / "artifacts" / "office")
+    directories = directory.relative_to(root).parts
     path = directory / f"document-{uuid.uuid4().hex}.{format}"
     if len(data) > MAX_FILE_BYTES:
         raise ValueError("Office 输出文件不得超过 10 MB")
@@ -222,7 +226,7 @@ def _persist(root: Path, data: bytes, format: str) -> Path:
     with ExitStack() as stack:
         parent_fd = os.open(root.resolve(strict=True), directory_flags)
         stack.callback(os.close, parent_fd)
-        for name in ("artifacts", "office"):
+        for name in directories:
             try:
                 os.mkdir(name, mode=0o700, dir_fd=parent_fd)
             except FileExistsError:

@@ -9,10 +9,6 @@ from fastapi.testclient import TestClient
 import pytest
 
 from qwenpaw.app.routers import security_evidence as evidence
-from qwenpaw.extensions.security import output_guard
-from qwenpaw.extensions.security.output_guard.redactor import (
-    OutputGuardSettings,
-)
 
 
 @pytest.fixture
@@ -84,8 +80,6 @@ ADMIN = {"X-Test-Role": "admin"}
     "method,path",
     [
         ("GET", "/audit"),
-        ("GET", "/protection"),
-        ("POST", "/redaction-check"),
     ],
 )
 def test_unverified_and_non_admin_cannot_read(client, role, method, path):
@@ -93,6 +87,11 @@ def test_unverified_and_non_admin_cannot_read(client, role, method, path):
     assert (
         client.request(method, BASE + path, headers=headers).status_code == 403
     )
+
+
+@pytest.mark.parametrize("method,path", [("GET", "/protection"), ("POST", "/redaction-check")])
+def test_inspection_routes_are_removed(client, method, path):
+    assert client.request(method, BASE + path, headers=ADMIN).status_code == 404
 
 
 def test_absent_database_is_not_created(client, tmp_path):
@@ -185,67 +184,6 @@ def test_broken_storage_is_error_not_empty_success(client, tmp_path):
     directory.mkdir()
     (directory / "audit.db").write_bytes(b"not a database")
     assert client.get(BASE + "/audit", headers=ADMIN).status_code == 503
-
-
-def test_fixed_sample_check_respects_disabled_guard(client, monkeypatch):
-    monkeypatch.setattr(
-        output_guard,
-        "load_config",
-        lambda: OutputGuardSettings(
-            enabled=False,
-        ),
-    )
-    data = client.post(BASE + "/redaction-check", headers=ADMIN).json()
-    assert data["scope"] == "synthetic_redactor_only"
-    assert data["active"] is False
-    assert all(
-        not row["changed"] and not row["hit_ids"] for row in data["results"]
-    )
-
-
-def test_samples_return_actual_results_without_altering_configuration(
-    client,
-    monkeypatch,
-):
-    settings = OutputGuardSettings()
-    monkeypatch.setattr(output_guard, "load_config", lambda: settings)
-    data = client.post(BASE + "/redaction-check", headers=ADMIN).json()
-    assert data["active"] is True
-    assert data["results"][0]["changed"] is True
-    assert "openai_dashscope_key" in data["results"][0]["hit_ids"]
-    assert data["results"][-1]["changed"] is False
-    assert output_guard.load_config() is settings
-
-
-def test_config_snapshot_has_no_lexicon_path_or_values(client, monkeypatch):
-    monkeypatch.setattr(
-        output_guard,
-        "load_config",
-        lambda: OutputGuardSettings(
-            lexicon_path="private/secret.yaml",
-            disabled_patterns=("openai_dashscope_key",),
-        ),
-    )
-    monkeypatch.setenv("QWENPAW_PRODUCTION_GUARDS", "false")
-    monkeypatch.setenv("QWENPAW_MCP_ALLOWED_HOSTS", "one.invalid,two.invalid,")
-    response = client.get(BASE + "/protection", headers=ADMIN)
-    data = response.json()
-    assert data["scope"] == "resolved_configuration_only"
-    assert data["output_guard"]["lexicon"] == "custom"
-    assert "private/secret.yaml" not in response.text
-    assert "one.invalid" not in response.text
-    assert data["mcp_boundary"] == {
-        "production_guards": False,
-        "declared_host_count": 2,
-    }
-    assert (
-        next(
-            row
-            for row in data["output_guard"]["patterns"]
-            if row["id"] == "openai_dashscope_key"
-        )["enabled"]
-        is False
-    )
 
 
 @pytest.mark.parametrize(

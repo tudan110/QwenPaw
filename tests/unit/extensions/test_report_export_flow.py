@@ -95,6 +95,8 @@ def flow(monkeypatch, tmp_path):
         "qwenpaw.extensions.security.skill_cli",
         "extensions/security/skill_cli.py",
     )
+    load("qwenpaw.extensions.api.chat_isolation", "extensions/api/chat_isolation.py")
+    load("qwenpaw.extensions.api.private_artifacts", "extensions/api/private_artifacts.py")
     renderer = load(
         "qwenpaw.extensions.report_export", "extensions/report_export.py"
     )

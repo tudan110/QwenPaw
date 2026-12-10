@@ -281,17 +281,28 @@ CURRENT_REQUEST_TOKEN: contextvars.ContextVar[str | None] = (
 )
 
 
-def get_effective_token(*, db_path: Path = DEFAULT_DB_PATH) -> str:
-    """Token to use for an outbound INOE call right now.
+def has_user_inoe_context() -> bool:
+    """Distinguish a user delegation from the internal scheduled service."""
+    from .access_session import CURRENT_IDENTITY
+    from .collaboration_access import SOURCE
 
-    Prefers the current request's SSO pass-through token (the logged-in
-    user's own INOE permissions); falls back to the configured
-    ``inoe_api_token`` when no per-request token is set.
-    """
+    identity = CURRENT_IDENTITY.get()
+    if identity is not None:
+        return identity.source != SOURCE
+    return CURRENT_REQUEST_TOKEN.get() is not None
+
+
+def get_effective_token(*, db_path: Path = DEFAULT_DB_PATH) -> str:
+    """Never substitute a shared service token for an empty user token."""
+    if not has_user_inoe_context():
+        return get_token(db_path=db_path)
     ctx_token = CURRENT_REQUEST_TOKEN.get()
-    if ctx_token:
+    if ctx_token is not None:
         return ctx_token
-    return get_token(db_path=db_path)
+    from .access_session import CURRENT_IDENTITY
+
+    identity = CURRENT_IDENTITY.get()
+    return identity.inoe_token if identity is not None else ""
 
 
 def get_timeout_seconds(*, db_path: Path = DEFAULT_DB_PATH) -> float:

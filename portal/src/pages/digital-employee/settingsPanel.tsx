@@ -35,6 +35,8 @@ import ProviderSettingsSection, {
 } from "./ProviderSettingsSection";
 import ResourceImportLlmSection from "./ResourceImportLlmSection";
 
+import { usePortalManagement } from "./usePortalManagement";
+
 const PortalSecurityEvidence = lazy(() =>
   import("./securityEvidencePanel").then((module) => ({ default: module.PortalSecurityEvidence })),
 );
@@ -306,7 +308,7 @@ const SETTINGS_TABS = [
     id: "security-evidence",
     label: "安全与审计",
     iconClass: "fa-shield-halved",
-    description: "查看防护配置、样例自检与策略审计",
+    description: "查看工具策略记录",
   },
   {
     id: "conversation",
@@ -839,6 +841,7 @@ function serializeNotificationForm(
 }
 
 export function SettingsPanel() {
+  const canManageAi = usePortalManagement();
   const [activeTab, setActiveTab] = useState<SettingsTabId>("conversation");
   const [processRecordDisplayMode, setProcessRecordDisplayMode] =
     useState<ConversationProcessRecordDisplayMode>(() =>
@@ -1621,7 +1624,7 @@ export function SettingsPanel() {
                 role="tablist"
                 aria-label="设置分类"
               >
-                {SETTINGS_TABS.map((tab) => {
+                {SETTINGS_TABS.filter((tab) => tab.id !== "security-evidence" || canManageAi).map((tab) => {
                   const active = activeTab === tab.id;
                   return (
                     <button
@@ -1648,7 +1651,7 @@ export function SettingsPanel() {
             </aside>
 
             <section className="portal-advanced-config-panel settings-content-panel">
-              {activeTab === "security-evidence" ? (
+              {activeTab === "security-evidence" && canManageAi ? (
                 <Suspense fallback={<p role="status">正在加载安全与审计…</p>}>
                   <PortalSecurityEvidence />
                 </Suspense>

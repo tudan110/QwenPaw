@@ -397,3 +397,26 @@ def test_token_login_keeps_cookie_fallback_disabled_when_same_token(
     assert response.status_code == 401
     assert response.json() == {"detail": "INOE 登录态无效或已过期"}
     assert seen == ["same-token"]
+
+
+@pytest.mark.parametrize("role, allowed", [("admin", True), ("user", False), ("", False)])
+def test_capabilities_uses_only_verified_identity(monkeypatch, role, allowed):
+    from qwenpaw.extensions.api.access_session import AccessIdentity
+
+    monkeypatch.delenv("QWENPAW_ADMIN_INOE_USER_IDS", raising=False)
+    app = FastAPI()
+    app.include_router(router)
+
+    @app.middleware("http")
+    async def bind_identity(request: Request, call_next):
+        if role:
+            request.state.access_identity = AccessIdentity(
+                user={"userId": "fixture-user", "aiAdmin": role == "admin"},
+                inoe_token="synthetic",
+            )
+        return await call_next(request)
+
+    response = TestClient(app).get("/sso/capabilities?can_manage_ai=true")
+    assert response.status_code == 200
+    assert response.json() == {"can_manage_ai": allowed}
+    assert response.headers["cache-control"] == "no-store"

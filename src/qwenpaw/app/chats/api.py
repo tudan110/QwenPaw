@@ -9,6 +9,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from agentscope.message import Msg
 from agentscope.state import AgentState
 
+from ...extensions.api.chat_isolation import (
+    chat_scope,
+    is_reserved_chat,
+    reject_reserved_legacy_namespace,
+    require_owned_chat,
+)
 from .session import SafeJSONSession
 from .manager import ChatManager
 from .models import (
@@ -81,10 +87,19 @@ async def list_chats(
         channel: Optional channel name to filter chats
         mgr: Chat manager dependency
     """
-    chats = await mgr.list_chats(user_id=user_id, channel=channel)
+    scope = chat_scope()
+    chats = await mgr.list_chats(
+        user_id=scope.owner if scope is not None else user_id,
+        channel=channel,
+    )
     tracker = workspace.task_tracker
     result = []
     for spec in chats:
+        if scope is not None:
+            if not scope.owns(spec):
+                continue
+        elif is_reserved_chat(spec.user_id, spec.session_id):
+            continue
         status = await tracker.get_status(spec.id)
         result.append(spec.model_copy(update={"status": status}))
     return result
@@ -106,6 +121,17 @@ async def create_chat(
     Returns:
         Created chat spec with UUID
     """
+    scope = chat_scope()
+    if scope is not None:
+        if request.channel != "console":
+            raise HTTPException(422, "该入口仅支持 Portal 会话")
+        # A scoped session and its UUID must remain one-to-one, including
+        # concurrent create/start and retries with the same client ID.
+        return await mgr.get_or_create_chat(
+            scope.session_id(request.session_id), scope.owner, "console",
+            name=request.name,
+        )
+    reject_reserved_legacy_namespace(request.user_id, request.session_id)
     chat_id = str(uuid4())
     spec = ChatSpec(
         id=chat_id,
@@ -132,6 +158,14 @@ async def batch_delete_chats(
         True if deleted, False if failed
 
     """
+    scope = chat_scope()
+    for chat_id in set(chat_ids):
+        if scope is not None:
+            await require_owned_chat(mgr, chat_id, scope)
+        else:
+            existing = await mgr.get_chat(chat_id)
+            if existing is not None:
+                reject_reserved_legacy_namespace(existing.user_id, existing.session_id)
     deleted = await mgr.delete_chats(chat_ids=chat_ids)
     return {"deleted": deleted}
 
@@ -157,12 +191,7 @@ async def get_chat(
     Raises:
         HTTPException: If chat not found (404)
     """
-    chat_spec = await mgr.get_chat(chat_id)
-    if not chat_spec:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Chat not found: {chat_id}",
-        )
+    chat_spec = await require_owned_chat(mgr, chat_id, chat_scope())
 
     state = await session.get_session_state_dict(
         chat_spec.session_id,
@@ -177,18 +206,21 @@ async def get_chat(
     memories: list[Msg] = []
 
     state_raw = agent_raw.get("state")
+    parsed_state = False
     if isinstance(state_raw, dict):
         try:
             agent_state = AgentState.model_validate(state_raw)
             memories = list(agent_state.context)
+            parsed_state = True
         except Exception:
             logger.debug(
                 "Failed to parse agent.state, falling back to legacy",
                 exc_info=True,
             )
 
-    # Legacy fallback: 1.x ``agent.memory`` format.
-    if not memories:
+    # An explicitly empty current state must not revive removed messages
+    # from a legacy memory copy.
+    if not parsed_state:
         memory_raw = agent_raw.get("memory", {})
         if memory_raw:
             memories, _summary = parse_legacy_memory_state(memory_raw)
@@ -216,6 +248,7 @@ async def update_chat(
     Raises:
         HTTPException: If chat not found (404)
     """
+    await require_owned_chat(mgr, chat_id, chat_scope())
     updated = await mgr.patch_chat(chat_id, spec)
     if updated is None:
         raise HTTPException(
@@ -245,6 +278,7 @@ async def delete_chat(
     Raises:
         HTTPException: If chat not found (404)
     """
+    await require_owned_chat(mgr, chat_id, chat_scope())
     deleted = await mgr.delete_chats(chat_ids=[chat_id])
     if not deleted:
         raise HTTPException(

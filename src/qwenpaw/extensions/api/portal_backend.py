@@ -28,6 +28,7 @@ from fastapi import (
     HTTPException,
     Query,
     Request,
+    Response,
     UploadFile,
 )
 from fastapi.responses import JSONResponse
@@ -35,6 +36,11 @@ from pydantic import BaseModel, Field, ValidationError
 
 logger = logging.getLogger(__name__)
 
+from qwenpaw.extensions.api.chat_isolation import (
+    chat_scope,
+    is_reserved_chat,
+    require_owned_chat,
+)
 from qwenpaw.extensions.api.alarm_analyst_card_models import (
     ManualOperationGuide,
     AlarmAnalystCard,
@@ -2788,6 +2794,24 @@ async def _get_visible_portal_real_alarms(
     allow_stale: bool = True,
 ) -> dict[str, Any]:
     normalized_limit = _normalize_portal_real_alarm_limit(limit)
+    if inoe_settings_store.has_user_inoe_context():
+        # Personal requests must never read or refresh the service cache.
+        # Propagate the verified context into the existing bounded executor.
+        if not inoe_settings_store.get_effective_token():
+            raise HTTPException(403, "缺少当前用户的智观访问凭据")
+        try:
+            return await asyncio.wait_for(
+                asyncio.get_running_loop().run_in_executor(
+                    PORTAL_REAL_ALARM_EXECUTOR,
+                    copy_context().run,
+                    _query_visible_portal_real_alarms,
+                    normalized_limit,
+                ),
+                timeout=max(0.1, float(timeout_seconds)),
+            )
+        except asyncio.TimeoutError:
+            return _load_visible_portal_real_alarm_fallback_payload(normalized_limit)
+
     fresh_cached = _get_cached_portal_real_alarm_payload(
         normalized_limit,
         require_fresh=True,
@@ -3032,6 +3056,19 @@ async def _get_employee_alert_count(
     ):
         return 0
 
+    if inoe_settings_store.has_user_inoe_context():
+        if not inoe_settings_store.get_effective_token():
+            return None
+        try:
+            result = await _get_visible_portal_real_alarms(
+                _portal_real_alarm_list_limit(),
+                timeout_seconds=PORTAL_STATUS_ALERT_FAST_TIMEOUT_SECONDS,
+            )
+            return result.get("total")
+        except Exception:
+            # A failed user query cannot return a service count.
+            return None
+
     cached = _get_cached_fault_alert_count(require_fresh=False)
     if cached is not None:
         if _get_cached_fault_alert_count(require_fresh=True) is None:
@@ -3055,6 +3092,7 @@ async def collect_portal_employee_statuses(
     include_alert_count: bool = True,
 ) -> list[dict[str, Any]]:
     statuses: list[dict[str, Any]] = []
+    scope = chat_scope()
     now_iso = datetime.now(timezone.utc).isoformat()
 
     for employee_id in employee_ids:
@@ -3096,9 +3134,15 @@ async def collect_portal_employee_statuses(
             continue
 
         chats = await workspace.chat_manager.list_chats()
-        active_task_keys = set(
-            await workspace.task_tracker.list_active_tasks(),
-        )
+        chats = [
+            chat for chat in chats if (
+                scope.owns(chat) if scope is not None
+                else not is_reserved_chat(chat.user_id, chat.session_id)
+            )
+        ]
+        active_task_keys = set(await workspace.task_tracker.list_active_tasks())
+        if scope is not None:
+            active_task_keys.intersection_update(chat.id for chat in chats)
         active_chat_count = sum(
             1 for chat in chats if chat.id in active_task_keys
         )
@@ -3947,9 +3991,7 @@ async def recover_chat_trace_reply(request: Request, chat_id: str):
     the upstream chat history did not persist its final assistant message.
     """
     workspace = await get_agent_for_request(request)
-    chat_spec = await workspace.chat_manager.get_chat(chat_id)
-    if not chat_spec:
-        raise HTTPException(status_code=404, detail=f"Chat not found: {chat_id}")
+    chat_spec = await require_owned_chat(workspace.chat_manager, chat_id, chat_scope())
 
     session_id = str(chat_spec.session_id or "")
     if not session_id:
@@ -4220,8 +4262,10 @@ async def get_monitoring_overview_dashboard():
 
 @router.get("/real-alarms")
 async def get_real_alarms(
+    response: Response,
     limit: int | None = None,
 ):
+    response.headers["Cache-Control"] = "private, no-store"
     # Without an explicit ?limit= the configurable list size applies
     # (settings page > env > default 20).
     try:
@@ -4229,11 +4273,11 @@ async def get_real_alarms(
             limit or _portal_real_alarm_list_limit(),
             timeout_seconds=PORTAL_REAL_ALARM_ROUTE_TIMEOUT_SECONDS,
         )
+    except HTTPException:
+        raise
     except Exception as exc:
-        error_detail = f"{type(exc).__name__}: {str(exc)}"
-        print(f"[ERROR] get_real_alarms failed: {error_detail}")
-        traceback.print_exc()
-        raise HTTPException(status_code=500, detail=error_detail) from exc
+        logger.exception("Portal alarm list failed")
+        raise HTTPException(503, "告警列表暂不可用") from exc
 
 
 @router.post("/real-alarms/trigger-sessions")
@@ -4814,6 +4858,13 @@ async def create_portal_alarm_analyst_card(
 ):
     try:
         parsed = AlarmAnalystCardCreateRequest.model_validate(payload)
+        scope = chat_scope()
+        if scope is not None:
+            workspace = await get_agent_for_request(request)
+            chat = await require_owned_chat(workspace.chat_manager, parsed.chat_id, scope)
+            if scope.session_id(parsed.session_id) != chat.session_id:
+                raise HTTPException(404, "会话不存在")
+            parsed = parsed.model_copy(update={"session_id": chat.session_id})
         matched, card, _used_existing = _persist_alarm_analyst_card_from_report(
             session_id=parsed.session_id,
             chat_id=parsed.chat_id,
@@ -4967,6 +5018,13 @@ async def list_portal_alarm_analyst_cards(
     session_id: str = Query(..., alias="sessionId"),
 ):
     try:
+        scope = chat_scope()
+        if scope is not None:
+            workspace = await get_agent_for_request(request)
+            chat = await require_owned_chat(workspace.chat_manager, chat_id, scope)
+            if scope.session_id(session_id) != chat.session_id:
+                raise HTTPException(404, "会话不存在")
+            session_id = chat.session_id
         # Fast path: load from SQLite directly by chat_id. This must keep
         # working even when the runtime manager is not initialized yet,
         # because card persistence is DB-first and history refresh should

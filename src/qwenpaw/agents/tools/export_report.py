@@ -37,6 +37,7 @@ async def export_report(
     """
     from ...app.agent_context import get_current_agent_id
     from ...extensions import runtime_data_paths
+    from ...extensions.api.private_artifacts import user_artifact_root
     from ...extensions.report_export import export_report as render_report
 
     try:
@@ -47,7 +48,7 @@ async def export_report(
             title,
             format,
             agent_id,
-            runtime_data_paths.REPORTS_DATA_DIR,
+            user_artifact_root(runtime_data_paths.REPORTS_DATA_DIR),
         )
     except (ValueError, OSError, RuntimeError) as exc:
         logger.warning("Report export failed: %s", exc)

@@ -1,28 +1,5 @@
 const API_BASE_URL = (import.meta.env.VITE_COPAW_API_BASE_URL || "/copaw-api/api").replace(/\/$/, "");
 
-export interface ProtectionEvidence {
-  queried_at: string;
-  output_guard: {
-    enabled: boolean;
-    mode: string;
-    active: boolean;
-    mask_streaming: boolean;
-    lexicon: string;
-    patterns: { id: string; enabled: boolean }[];
-  };
-  mcp_boundary: { production_guards: boolean; declared_host_count: number };
-}
-export interface RedactionCheck {
-  checked_at: string;
-  active: boolean;
-  results: {
-    label: string;
-    input: string;
-    output: string;
-    hit_ids: string[];
-    changed: boolean;
-  }[];
-}
 export interface AuditRecord {
   rowid: number;
   ts: number;
@@ -62,8 +39,6 @@ async function requestEvidence<T>(path: string, method: "GET" | "POST", signal?:
 }
 
 export const securityEvidenceApi = {
-  protection: (signal: AbortSignal) => requestEvidence<ProtectionEvidence>("protection", "GET", signal),
-  checkRedaction: () => requestEvidence<RedactionCheck>("redaction-check", "POST"),
   audit: (filters: Record<string, string | number>, signal: AbortSignal) => {
     const query = new URLSearchParams(Object.entries(filters).map(([key, value]) => [key, String(value)]));
     return requestEvidence<AuditPage>(`audit?${query}`, "GET", signal);

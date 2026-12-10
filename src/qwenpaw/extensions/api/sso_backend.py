@@ -398,6 +398,14 @@ async def session_status(
     }
 
 
+@router.get("/capabilities")
+async def capabilities(request: Request, response: Response) -> dict[str, bool]:
+    """Expose only the verified UI capability, not the session's token."""
+    response.headers["Cache-Control"] = "no-store"
+    identity = getattr(request.state, "access_identity", None)
+    return {"can_manage_ai": bool(identity and identity.is_admin)}
+
+
 @router.post("/exchange")
 async def exchange(
     request: Request,

@@ -85,3 +85,9 @@ export async function exchangeSsoCode(
 export async function getSsoStatus(): Promise<{ configured: boolean }> {
   return requestPortalApi<{ configured: boolean }>("/sso/status");
 }
+
+export function getPortalCapabilities(signal: AbortSignal) {
+  return requestPortalApi<{ can_manage_ai: boolean }>(
+    "/sso/capabilities", { signal, cache: "no-store" }, 10_000,
+  );
+}
