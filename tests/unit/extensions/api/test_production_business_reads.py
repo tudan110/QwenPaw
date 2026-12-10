@@ -85,6 +85,8 @@ async def test_report_export_allowed_without_general_writes():
         "cmdb-query__cmdbLogin",
         "cmdb-query__deleteCi",
         "evil__getDeleteEverything",
+        "evil__querySyslogLogs",
+        "resource__deleteSyslogLogs",
     ],
 )
 async def test_read_declarations_do_not_grant_other_operations(name):
@@ -92,19 +94,27 @@ async def test_read_declarations_do_not_grant_other_operations(name):
         await execution_policy.check_tool(name, {})
 
 
-async def test_actual_mcp_driver_calls_read_tool_without_disabling_guards():
+@pytest.mark.parametrize(
+    "name, arguments",
+    [
+        ("queryMonitoringTopology", {}),
+        ("querySyslogLogs", {"pageNum": 1, "pageSize": 10}),
+        ("getSyslogLogDetail", {"logId": "fixture-log"}),
+    ],
+)
+async def test_actual_mcp_driver_calls_read_tool_without_disabling_guards(
+    name, arguments
+):
     handler = MCPDriverHandler(
         DriverCard(name="resource", protocol="mcp", endpoint={}), MagicMock()
     )
     handler._client = AsyncMock()
     handler._client.call_tool.return_value = {"rows": ["fixture"]}
     result = await handler._execute(
-        None, None, tool_name="queryMonitoringTopology", arguments={}
+        None, None, tool_name=name, arguments=arguments
     )
     assert result == {"rows": ["fixture"]}
-    handler._client.call_tool.assert_awaited_once_with(
-        "queryMonitoringTopology", {}
-    )
+    handler._client.call_tool.assert_awaited_once_with(name, arguments)
 
 
 @pytest.mark.parametrize(
