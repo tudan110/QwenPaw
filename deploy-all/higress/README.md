@@ -27,6 +27,20 @@
 - **客户端入口**：正式 HTTPS 模式由部署方把 `/mcp-servers/zhiguan` 路由到 `higress-gateway`，并将实际 HTTPS 基址填入 `cnos-inoe-agent.qwenpaw.zhiguanMcp.publicBaseUrl`；单独填 URL 不会创建路由。无证书的可信内网可选择下文的托管 HTTP 模式，不要求域名。HTTPS 和托管 HTTP 模式二选一。
 - **按顺序验收**：先在集群内用真实的短期测试 Key 检查 `initialize`、`tools/list` 和一项只读 `tools/call`，再从 TeleAgent 所在网络通过配置的入口复测。继续验证权限隔离、撤销 Key、停用账号。业务权限验证需要各业务仓库的对应版本，不能用本机模拟数据或内部网关 Key 代替。
 
+### 内置智能体的 MCP 默认连接
+
+启用融合 MCP 后，使用包含此功能的 QwenPaw 镜像启动时会自动补齐下列连接；一键安装不需要交付人员额外填写参数，也不需要用户手工配置。`gateway` 原有六条连接保持不变。
+
+| 智能体 | 默认连接 |
+| --- | --- |
+| `query` | `alarm`、`cmdb-query`、`resource` |
+| `fault` | `alarm`、`cmdb-query`、`inspection`、`resource` |
+| `resource` | `cmdb-query`、`resource` |
+| `inspection` | `cmdb-query`、`inspection` |
+| `order` | `order` |
+
+`knowledge`、`operator`、`fde` 不自动添加。升级保留专业智能体已有连接和策略（含停用状态）；删除默认连接后，下次启动会补回，要长期不用可停用。内部连接仍按当前登录人的平台权限调用，不需要个人 MCP Key；不改变菜单和写操作审批。已有部署若自定义了 `QWENPAW_MCP_INTERNAL_AGENT_ID` 为非 `gateway`，仍只初始化所指定的智能体；`QWENPAW_MCP_INTERNAL_SERVERS` 对所有自动连接生效。
+
 ### 无证书的可信内网入口
 
 由父包的一键安装传入 `MCP_INTRANET_IP`（固定的、TeleAgent 可访问的节点 RFC1918 IPv4）和可选 `MCP_INTRANET_NODE_PORT`（默认 `31080`）。Chart 通过同一组 values 创建专用 HTTP NodePort 和生成 `publicBaseUrl`，不改变 Portal、QwenPaw、Higress 的原有 Service。代理沿用已交付的 Portal 镜像，不使用 Portal 的网页配置，不增加镜像；仅转发精确路径 `/mcp-servers/zhiguan`，其他路径返回 `404`，保留个人 `X-API-Key` 和 MCP 流式响应。

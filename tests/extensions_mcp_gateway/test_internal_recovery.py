@@ -1,4 +1,4 @@
-"""Regression coverage for inactive internal MCP drivers at startup."""
+"""Regression coverage for provisioning and recovering internal MCP drivers."""
 from __future__ import annotations
 
 import asyncio
@@ -7,13 +7,14 @@ import unittest
 from contextlib import suppress
 from dataclasses import replace
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock, patch
 
 from qwenpaw.drivers.contracts import DriverCard
 from qwenpaw.extensions.mcp_gateway.internal_connection import (
     _recover_internal_drivers,
     _reload_inactive_internal_driver,
     _schedule_internal_recovery,
+    install_internal_connection,
 )
 
 BASE_URL = "http://higress-gateway.example.test/mcp-servers/"
@@ -117,3 +118,107 @@ class InternalRecoveryTest(unittest.IsolatedAsyncioTestCase):
             tasks[0].cancel()
             with suppress(asyncio.CancelledError):
                 await tasks[0]
+
+
+class WorkspaceAutoProvisionTest(unittest.IsolatedAsyncioTestCase):
+    async def start_workspaces(self, *, env=None, existing=None):
+        from qwenpaw.app.mcp import config_service
+        from qwenpaw.app.workspace import workspace
+
+        default_env = {
+            "QWENPAW_MCP_INTERNAL_KEY": "test-fixture-key",
+            "QWENPAW_MCP_PER_USER_URL_PREFIXES": BASE_URL,
+            "QWENPAW_MCP_INTERNAL_MCP_BASE_URL": BASE_URL,
+            "QWENPAW_MCP_INTERNAL_AGENT_ID": "gateway",
+            "QWENPAW_MCP_INTERNAL_SERVERS":
+                "alarm,resource,inspection,order,cmdb-query,cmdb-edit",
+            "QWENPAW_MCP_INTERNAL_POLICY": "allow",
+        }
+        ids = ("gateway", "query", "fault", "resource", "inspection", "order",
+               "knowledge", "operator", "fde", "custom", "default")
+        services = {
+            agent_id: SimpleNamespace(
+                list_clients=AsyncMock(return_value=(existing or {}).get(agent_id, [])),
+                create_client=AsyncMock(),
+                update_client=AsyncMock(),
+                update_policy=AsyncMock(),
+            )
+            for agent_id in ids
+        }
+        managers = {agent_id: object() for agent_id in ids}
+        original = AsyncMock(side_effect=lambda ws, _: managers[ws.agent_id])
+
+        async def create_driver_service(ws, service):
+            return await original(ws, service)
+
+        schedule = Mock()
+        factory = Mock(side_effect=lambda ws: services[ws.agent_id])
+        with (
+            patch.dict("os.environ", default_env | (env or {})),
+            patch.object(workspace, "create_driver_service", create_driver_service),
+            patch.object(config_service, "MCPConfigService", factory),
+            patch(
+                "qwenpaw.extensions.mcp_gateway.internal_connection._schedule_internal_recovery",
+                schedule,
+            ),
+        ):
+            self.assertTrue(install_internal_connection())
+            for agent_id in ids:
+                ws = SimpleNamespace(agent_id=agent_id)
+                self.assertIs(await workspace.create_driver_service(ws, object()),
+                              managers[agent_id])
+        self.assertEqual(original.await_count, len(ids))
+        created = {agent_id: {c.args[0] for c in svc.create_client.await_args_list}
+                   for agent_id, svc in services.items() if svc.create_client.await_count}
+        recovery = {agent_id: set(c.args[1].internal_servers)
+                    for c in schedule.call_args_list for agent_id, manager in managers.items()
+                    if c.args[0] is manager}
+        return created, recovery, services, factory
+
+    async def test_default_startup_reconciles_only_expected_workspaces(self):
+        expected = {
+            "gateway": {"alarm", "cmdb-edit", "cmdb-query", "inspection", "order", "resource"},
+            "query": {"alarm", "cmdb-query", "resource"},
+            "fault": {"alarm", "cmdb-query", "inspection", "resource"},
+            "resource": {"cmdb-query", "resource"},
+            "inspection": {"cmdb-query", "inspection"},
+            "order": {"order"},
+        }
+        created, recovery, _, factory = await self.start_workspaces()
+        self.assertEqual(created, expected)
+        self.assertEqual(recovery, expected)
+        self.assertEqual(factory.call_count, len(expected))
+
+    async def test_preserves_existing_specialist_cards_and_policies(self):
+        existing = {"query": [
+            SimpleNamespace(key="alarm", url=BASE_URL + "alarm",
+                            transport="streamable_http", enabled=False),
+            SimpleNamespace(key="resource", url="https://manual.example.test/mcp",
+                            transport="sse", enabled=True),
+        ]}
+        created, _, services, _ = await self.start_workspaces(existing=existing)
+        self.assertEqual(created["query"], {"cmdb-query"})
+        services["query"].update_client.assert_not_awaited()
+        self.assertEqual([c.args[0] for c in services["query"].update_policy.await_args_list],
+                         ["cmdb-query"])
+
+    async def test_respects_server_subset_and_legacy_custom_target(self):
+        expected = {"gateway": {"alarm"}, "query": {"alarm"}, "fault": {"alarm"}}
+        created, recovery, _, _ = await self.start_workspaces(
+            env={"QWENPAW_MCP_INTERNAL_SERVERS": "alarm"},
+        )
+        self.assertEqual(created, expected)
+        self.assertEqual(recovery, expected)
+        created, recovery, _, _ = await self.start_workspaces(env={
+            "QWENPAW_MCP_INTERNAL_SERVERS": "alarm,order",
+            "QWENPAW_MCP_INTERNAL_AGENT_ID": "custom",
+        })
+        self.assertEqual(created, {"custom": {"alarm", "order"}})
+        self.assertEqual(recovery, created)
+
+    async def test_no_provisioning_without_internal_auth_configuration(self):
+        created, recovery, _, factory = await self.start_workspaces(
+            env={"QWENPAW_MCP_INTERNAL_KEY": ""},
+        )
+        self.assertEqual((created, recovery), ({}, {}))
+        factory.assert_not_called()

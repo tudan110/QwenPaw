@@ -47,6 +47,7 @@ ENV_PER_USER_URL_PREFIXES = "QWENPAW_MCP_PER_USER_URL_PREFIXES"
 ENV_INTERNAL_MCP_BASE_URL = "QWENPAW_MCP_INTERNAL_MCP_BASE_URL"
 ENV_INTERNAL_SERVERS = "QWENPAW_MCP_INTERNAL_SERVERS"
 ENV_INTERNAL_AGENT_ID = "QWENPAW_MCP_INTERNAL_AGENT_ID"
+DEFAULT_INTERNAL_AGENT_ID = "gateway"
 DEFAULT_INTERNAL_SERVERS = "alarm,resource,inspection,order,cmdb-query,cmdb-edit"
 # 自动建的内部连接的默认调用策略：allow（直接调用，用户定）/ ask（每次先问用户）/ deny。
 # 只在首次建连接时设置；之后管理员在页面上改了，以管理员为准。
@@ -203,7 +204,8 @@ def load_settings() -> GatewaySettings:
         per_user_url_prefixes=prefixes,
         internal_mcp_base_url=(internal_base.rstrip("/") + "/") if internal_base else "",
         internal_servers=_csv(ENV_INTERNAL_SERVERS, DEFAULT_INTERNAL_SERVERS),
-        internal_agent_id=_str(ENV_INTERNAL_AGENT_ID, "gateway") or "gateway",
+        internal_agent_id=(_str(ENV_INTERNAL_AGENT_ID, DEFAULT_INTERNAL_AGENT_ID)
+                           or DEFAULT_INTERNAL_AGENT_ID),
         internal_policy=(_str(ENV_INTERNAL_POLICY, "allow").lower()
                          if _str(ENV_INTERNAL_POLICY, "allow").lower() in {"allow", "ask", "deny"}
                          else "allow"),

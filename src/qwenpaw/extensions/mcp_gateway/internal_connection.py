@@ -3,24 +3,51 @@
 
 * 每个 Higress MCP Server 一条连接，连接名 = 服务名（alarm、resource、order……），
   技能里写的工具名 ``<服务名>__<工具名>``（如 ``alarm__queryHistoricalAlarms``）保持不变；
-* 只在 ``QWENPAW_MCP_INTERNAL_AGENT_ID``（默认 gateway）这个 Agent 启动时检查；
+* 默认 gateway 注册全量，其余内置业务 Agent 仅补齐各自 Skill 所需的连接；
+* 自定义 ``QWENPAW_MCP_INTERNAL_AGENT_ID`` 时保留原有的单 Agent 行为；
 * 请求头只放内部 key 占位符（真 key 在发请求时由 ``driver_patch.substitute_internal_key``
   填入，不落盘）；数据权限永远是"当前对话登录人"的平台令牌；
-* 没有就建；已有就只校正地址，保留管理员设的启用/停用状态；被删了下次启动补回。
+* 没有就建；已有连接仅在主 Agent 沿用原来的地址迁移逻辑，专业 Agent 保持原样。
+  保留管理员设的启用/停用状态；删除的默认连接下次启动会补回。
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+from dataclasses import replace
 from functools import wraps
 from typing import Any
 
-from .config import INTERNAL_KEY_PLACEHOLDER, GatewaySettings, load_settings
+from .config import (
+    DEFAULT_INTERNAL_AGENT_ID,
+    INTERNAL_KEY_PLACEHOLDER,
+    GatewaySettings,
+    load_settings,
+)
 
 logger = logging.getLogger(__name__)
 
 _PATCH_MARK = "_zhiguan_internal_connection_patched"
+
+# Only shipped INOE services used by each managed workspace's Skills.
+# Keep write-only cmdb-edit and separately deployed web-check-app out of this map.
+_WORKSPACE_SERVERS = {
+    "query": ("alarm", "cmdb-query", "resource"),
+    "fault": ("alarm", "cmdb-query", "inspection", "resource"),
+    "resource": ("cmdb-query", "resource"),
+    "inspection": ("cmdb-query", "inspection"),
+    "order": ("order",),
+}
+
+
+def _servers_for_agent(agent_id: str | None, settings: GatewaySettings) -> tuple[str, ...]:
+    if agent_id == settings.internal_agent_id:
+        return settings.internal_servers
+    if settings.internal_agent_id != DEFAULT_INTERNAL_AGENT_ID:
+        return ()
+    return tuple(server for server in _WORKSPACE_SERVERS.get(agent_id or "", ())
+                 if server in settings.internal_servers)
 
 
 def _ready(settings: GatewaySettings) -> bool:
@@ -39,7 +66,9 @@ def _fields(settings: GatewaySettings, server: str) -> dict[str, Any]:
     )
 
 
-async def ensure_internal_connections(service: Any, settings: GatewaySettings) -> dict[str, str]:
+async def ensure_internal_connections(
+    service: Any, settings: GatewaySettings, *, preserve_existing: bool = False,
+) -> dict[str, str]:
     """``service`` 是 MCPConfigService。返回 {服务名: created/updated/unchanged}；未部署返回 {}。"""
     if not _ready(settings):
         return {}
@@ -57,7 +86,9 @@ async def ensure_internal_connections(service: Any, settings: GatewaySettings) -
             await service.create_client(server, MCPClientCreateRequest(**fields))
             created.append(server)
             outcomes[server] = "created"
-        elif current.url != fields["url"] or current.transport != "streamable_http":
+        elif not preserve_existing and (
+            current.url != fields["url"] or current.transport != "streamable_http"
+        ):
             fields.pop("enabled")  # 尊重管理员手动停用
             await service.update_client(server, MCPClientUpdateRequest(**fields))
             outcomes[server] = "updated"
@@ -194,7 +225,7 @@ def _schedule_internal_recovery(manager: Any, settings: GatewaySettings) -> None
 
 
 def install_internal_connection() -> bool:
-    """包一层 Workspace 的 driver 服务初始化：网关 Agent 起来时顺手确保内部连接存在。"""
+    """Ensure the configured internal connections at each workspace startup."""
     from qwenpaw.app.workspace import workspace as workspace_module
 
     original = workspace_module.create_driver_service
@@ -205,13 +236,20 @@ def install_internal_connection() -> bool:
     async def create_driver_service(ws, service):
         result = await original(ws, service)
         settings = load_settings()
-        if getattr(ws, "agent_id", None) == settings.internal_agent_id:
+        agent_id = getattr(ws, "agent_id", None)
+        servers = _servers_for_agent(agent_id, settings)
+        if servers and _ready(settings):
             try:
                 from qwenpaw.app.mcp.config_service import MCPConfigService
 
-                outcomes = await ensure_internal_connections(MCPConfigService(ws), settings)
-                logger.info("mcp_gateway: internal MCP connections %s", outcomes)
-                _schedule_internal_recovery(result, settings)
+                workspace_settings = replace(settings, internal_servers=servers)
+                outcomes = await ensure_internal_connections(
+                    MCPConfigService(ws), workspace_settings,
+                    preserve_existing=agent_id != settings.internal_agent_id,
+                )
+                logger.info("mcp_gateway: workspace %s internal MCP connections %s",
+                            agent_id, outcomes)
+                _schedule_internal_recovery(result, workspace_settings)
             except Exception:  # never block agent startup
                 logger.warning("mcp_gateway: ensure internal MCP connections failed",
                                exc_info=True)
