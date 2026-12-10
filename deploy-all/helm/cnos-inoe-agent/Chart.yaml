@@ -13,4 +13,4 @@ dependencies:
 description: 'CNOS Inoe Agent: Portal, QwenPaw and Higress MCP'
 name: cnos-inoe-agent
 type: application
-version: 1.1.6
+version: 1.1.7
