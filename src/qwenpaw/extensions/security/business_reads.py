@@ -28,12 +28,14 @@ MCP_READ_TOOLS = {
     "order__getWorkOrderStats",
     "order__listWorkOrders",
     "resource__getDatabaseResourceStatusOverview",
+    "resource__getSyslogLogDetail",
     "resource__getTopMetricData",
     "resource__getTopResourceMetricData",
     "resource__queryAlarmResourceTop",
     "resource__queryAssetOverview",
     "resource__queryDatabasePerformanceMetrics",
     "resource__queryMonitoringTopology",
+    "resource__querySyslogLogs",
     # Existing monitor/run data only. Triggering a monitor or visiting an
     # arbitrary URL for selector suggestions is not a read operation.
     "web-check-app__getMonitor",

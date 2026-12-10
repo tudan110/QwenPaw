@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from functools import wraps
 from typing import Any
@@ -76,8 +77,6 @@ async def _wait_reloads(service: Any, timeout: float = 30.0) -> None:
 
     核心 ``DriverManager.reload_driver`` 是"读卡片 → 连接 → 写回卡片"，在它读与写之间
     改的配置会被旧卡片覆盖；所以要先等它跑完再改策略。"""
-    import asyncio
-
     driver_config = getattr(service, "_driver_config", None)
     pending = [t for t in getattr(driver_config, "_reload_tasks", ()) if not t.done()]
     if pending:
@@ -105,6 +104,95 @@ async def _apply_initial_policy(service: Any, servers: list[str], effect: str,
     logger.warning("mcp_gateway: initial policy not applied for %s", pending)
 
 
+async def _reload_inactive_internal_driver(
+    manager: Any, name: str, expected_url: str,
+) -> bool:
+    """Build a missing runtime handler without rewriting the saved card.
+
+    A normal reload writes its snapshot back after connecting. A background
+    retry must not undo a stop, deletion, or edit made during that connection.
+    The store and runtime lock here are the same ones the manager uses.
+    """
+    async def load_card():
+        path = await manager._card_store.stored_path(name)
+        if path is not None:
+            return await manager._card_store.load_path(path)
+        return None
+
+    async with manager._lock:
+        if name in manager._handlers:
+            return True
+        card = await load_card()
+        if (
+            card is None
+            or not card.enabled
+            or card.protocol != "mcp"
+            or card.endpoint.get("transport") != "streamable_http"
+            or card.endpoint.get("url") != expected_url
+        ):
+            return True
+
+    handler = await manager._build_and_init_handler(card)
+    published = False
+    try:
+        async with manager._lock:
+            if name in manager._handlers:
+                return True
+            if await load_card() != card:
+                return False
+            manager._handlers[name] = handler
+            published = True
+        logger.info("mcp_gateway: internal driver '%s' recovered", name)
+        return True
+    finally:
+        if not published:
+            await manager._shutdown_handler(handler)
+
+
+async def _recover_internal_drivers(
+    manager: Any, settings: GatewaySettings, *, interval: float = 5.0,
+    max_interval: float = 30.0,
+) -> None:
+    pending = set(settings.internal_servers)
+    delay = interval
+
+    async def attempt(name: str) -> bool:
+        try:
+            return await _reload_inactive_internal_driver(
+                manager, name, settings.internal_mcp_base_url + name,
+            )
+        except Exception as exc:
+            # No endpoints, headers, or credentials in retry diagnostics.
+            logger.debug("mcp_gateway: retrying internal driver '%s' (%s)",
+                         name, type(exc).__name__)
+            return False
+
+    while pending:
+        await asyncio.sleep(delay)
+        names = sorted(pending)
+        outcomes = await asyncio.gather(*(attempt(name) for name in names))
+        pending.difference_update(name for name, done in zip(names, outcomes) if done)
+        delay = min(delay * 2, max_interval)
+
+
+def _schedule_internal_recovery(manager: Any, settings: GatewaySettings) -> None:
+    if not _ready(settings):
+        return
+    task = asyncio.create_task(
+        _recover_internal_drivers(manager, settings),
+        name="zhiguan-internal-mcp-recovery",
+    )
+    shutdown_all = manager.shutdown_all
+
+    @wraps(shutdown_all)
+    async def shutdown_with_recovery():
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await shutdown_all()
+
+    manager.shutdown_all = shutdown_with_recovery
+
+
 def install_internal_connection() -> bool:
     """包一层 Workspace 的 driver 服务初始化：网关 Agent 起来时顺手确保内部连接存在。"""
     from qwenpaw.app.workspace import workspace as workspace_module
@@ -123,6 +211,7 @@ def install_internal_connection() -> bool:
 
                 outcomes = await ensure_internal_connections(MCPConfigService(ws), settings)
                 logger.info("mcp_gateway: internal MCP connections %s", outcomes)
+                _schedule_internal_recovery(result, settings)
             except Exception:  # never block agent startup
                 logger.warning("mcp_gateway: ensure internal MCP connections failed",
                                exc_info=True)

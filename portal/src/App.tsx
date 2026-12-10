@@ -1,6 +1,6 @@
 import { Suspense, useEffect } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
-import { checkSsoSession, setupSsoSessionMonitor } from "./auth/ssoConfig";
+import { checkSsoSession, isKnowledgeBaseEmbedLocation, setupSsoSessionMonitor } from "./auth/ssoConfig";
 import ChunkErrorBoundary from "./components/ChunkErrorBoundary";
 import DigitalEmployeePage from "./pages/DigitalEmployeePage";
 import { lazyWithRetry } from "./utils/lazyWithRetry";
@@ -44,12 +44,7 @@ function SsoSessionMonitor() {
 
 export default function App() {
   const location = useLocation();
-  const isKnowledgeBaseEmbed =
-    location.pathname === "/embed/knowledge-base" ||
-    location.pathname.endsWith("/embed/knowledge-base") ||
-    new URLSearchParams(location.search).get("embed") === "knowledge-base";
-
-  if (isKnowledgeBaseEmbed) {
+  if (isKnowledgeBaseEmbedLocation(location)) {
     return (
       <ChunkErrorBoundary>
         {renderDeferredPage(<KnowledgeBaseEmbedPage />)}

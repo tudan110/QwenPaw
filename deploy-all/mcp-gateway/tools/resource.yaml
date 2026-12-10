@@ -209,3 +209,40 @@ tools:
     external: true
     owner: inoe-web（inoe-web-res）
     write: false
+- args:
+  - {name: pageNum, position: query, type: integer, description: 页码（默认 1）}
+  - {name: pageSize, position: query, type: integer, description: 每页条数（默认 10）}
+  - {name: keyword, position: query, type: string, description: 日志内容关键字}
+  - {name: startTime, position: query, type: string, description: 开始时间（yyyy-MM-dd HH:mm:ss，含）}
+  - {name: endTime, position: query, type: string, description: 结束时间（yyyy-MM-dd HH:mm:ss，不含）}
+  - {name: deviceIp, position: query, type: string, description: 设备 IP}
+  - name: sourceType
+    position: query
+    type: string
+    enum: [all, database, network, host]
+    description: 来源类型（全部、数据库、网络设备、主机）
+  description: 按条件分页查询 Syslog 原始日志。告警分析时优先用告警时间附近的时段和设备 IP 缩小范围；取返回的 logId 查询详情。
+  name: querySyslogLogs
+  requestTemplate:
+    method: GET
+    url: '{{platform}}/resource/alarm/event/message/syslog-log/list'
+  responseTemplate: {}
+  x-zhiguan:
+    # 对应 INOE 日志中心的原始日志页面（logManagement/index），不要用整个日志中心授权。
+    menus: ['/logexplorer']
+    external: true
+    write: false
+    owner: inoe-web（inoe-web-res Syslog）
+- args:
+  - {name: logId, position: query, required: true, type: string, description: 原始日志列表返回的 logId}
+  description: 根据 logId 查询 Syslog 原始日志详情及关联告警。
+  name: getSyslogLogDetail
+  requestTemplate:
+    method: GET
+    url: '{{platform}}/resource/alarm/event/message/syslog-log/detail'
+  responseTemplate: {}
+  x-zhiguan:
+    menus: ['/logexplorer']
+    external: true
+    write: false
+    owner: inoe-web（inoe-web-res Syslog）

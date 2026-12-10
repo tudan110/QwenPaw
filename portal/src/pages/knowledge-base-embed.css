@@ -14,6 +14,12 @@
   min-height: calc(100vh - 32px);
 }
 
+.portal-knowledge-embed .knowledge-base-embed-status {
+  padding: 32px 16px;
+  text-align: center;
+  color: #475569;
+}
+
 @media (max-width: 720px) {
   .portal-knowledge-embed .knowledge-base-embed-content {
     padding: 10px;
