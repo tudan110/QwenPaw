@@ -8,6 +8,10 @@ higress-core:
   gateway:
     replicas: 1
     autoscaleEnabled: false
+    resources:
+      requests:
+        cpu: 300m
+        memory: 768Mi
     service:
       type: ClusterIP
       ports:
@@ -22,3 +26,12 @@ higress-core:
     tag: 2.2.3-zg-8381f3608b5f
   controller:
     replicas: 1
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+  pilot: # discovery container in the controller Pod
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
