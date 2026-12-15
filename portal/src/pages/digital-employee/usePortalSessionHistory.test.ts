@@ -24,12 +24,47 @@ test("new conversations stay scoped to the current employee", async (t) => {
       "/src/pages/digital-employee/usePortalSessionHistory.ts",
     );
     const { digitalEmployees } = await server.ssrLoadModule("/src/data/portalData.ts");
-    const { createInitialMessages } = await server.ssrLoadModule(
+    const { createInitialMessages, normalizeRemoteSessions } = await server.ssrLoadModule(
       "/src/pages/digital-employee/helpers.ts",
     );
     const { PORTAL_HOME_EMPLOYEE, REMOTE_AGENT_IDS } = await server.ssrLoadModule(
       "/src/pages/digital-employee/pageHelpers.ts",
     );
+
+    await t.test("history displays the scoped chats returned for this workspace", () => {
+      const owner = "a".repeat(32);
+      const scoped = (id: string, digit: string, extra = {}) => ({
+        id,
+        name: id,
+        session_id: `qpsession1${owner}${digit.repeat(32)}`,
+        user_id: `qpowner1${owner}`,
+        channel: "console",
+        ...extra,
+      });
+      const oldScoped = scoped("old-scoped", "1");
+      const chats = [
+        oldScoped,
+        scoped("grouped-home", "2", { meta: { portalSessionGroup: "portal-home" } }),
+        scoped("app-draft", "3", { meta: { appId: "" } }),
+        scoped("scheduled", "4", { source: "cron" }),
+        scoped("mismatched-owner", "5", { user_id: `qpowner1${"b".repeat(32)}` }),
+        scoped("other-view", "6", { meta: { portalSessionGroup: "resource" } }),
+        scoped("non-console", "7", { channel: "other" }),
+        { id: "old-prefix", session_id: "portal-portal-home-old" },
+        { id: "cross-agent", session_id: "resource:to:portal-home:old" },
+        { id: "unrelated", session_id: "portal-resource-old" },
+      ];
+      const history = normalizeRemoteSessions(chats, "portal-home");
+      assert.deepEqual(
+        history.map(({ id }: { id: string }) => id).sort(),
+        ["cross-agent", "grouped-home", "old-prefix", "old-scoped"],
+      );
+      assert.equal(
+        history.find(({ id }: { id: string }) => id === oldScoped.id)?.sessionId,
+        oldScoped.session_id,
+      );
+      assert.equal(normalizeRemoteSessions([oldScoped], "resource")[0]?.id, oldScoped.id);
+    });
 
     function setup(overrides: Partial<HistoryOptions>) {
       const calls = new Map<string, unknown[][]>();
