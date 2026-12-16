@@ -20,6 +20,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from agentscope.state import AgentState
 from fastapi import (
     APIRouter,
     Body,
@@ -33,6 +34,10 @@ from fastapi import (
 )
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError
+from qwenpaw.app.chats.utils import (
+    agentscope_msg_to_message,
+    parse_legacy_memory_state,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -6115,6 +6120,86 @@ async def list_alarm_registry_records(
         }
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.get("/alarm-registry/records/{alarm_id}/conversation")
+async def get_alarm_registry_conversation(request: Request, alarm_id: str):
+    """Read a conversation through its alarm registry binding."""
+    scope = chat_scope()
+    record = get_alarm_record(alarm_id)
+    chat_id = str((record or {}).get("chatId") or "").strip()
+    if not chat_id:
+        raise HTTPException(404, "这条告警没有关联会话")
+
+    session_id = str(record.get("sessionId") or "").strip()
+    workspace = await _get_portal_employee_workspace(request, "fault")
+    if workspace is None:
+        raise HTTPException(404, "故障分析智能体不可用")
+    chat = await workspace.chat_manager.get_chat(chat_id)
+    if chat is None:
+        raise HTTPException(404, "关联会话不存在")
+
+    # The registry can also reference manually opened chats. Only the
+    # canonical system session for this exact alarm is shared.
+    system_alarm_chat = (
+        chat.user_id == PORTAL_REAL_ALARM_USER_ID
+        and chat.channel == PORTAL_REAL_ALARM_CONSOLE_CHANNEL
+        and chat.session_id.startswith(PORTAL_REAL_ALARM_SESSION_PREFIX)
+    )
+    if system_alarm_chat:
+        expected_session_id = _build_portal_real_alarm_session_id(
+            {"id": alarm_id},
+        )
+        if chat.session_id != session_id or session_id != expected_session_id:
+            raise HTTPException(404, "关联会话不存在")
+    else:
+        chat = await require_owned_chat(workspace.chat_manager, chat_id, scope)
+        if scope is not None and session_id:
+            session_id = scope.session_id(session_id)
+        if session_id and chat.session_id != session_id:
+            raise HTTPException(404, "关联会话不存在")
+
+    state = await workspace.session.get_session_state_dict(
+        chat.session_id,
+        chat.user_id,
+        chat.channel,
+    )
+    agent = (state or {}).get("agent") or {}
+    try:
+        messages = AgentState.model_validate(agent.get("state")).context
+    except ValidationError:
+        messages, _ = parse_legacy_memory_state(agent.get("memory") or {})
+
+    legacy_cards = (
+        (state or {}).get("portal_alarm_analyst_cards", {})
+        .get("records", {})
+        .get(chat.id, {})
+    )
+    cards = [
+        _enrich_alarm_analyst_card_with_alarm_context(
+            session_id=chat.session_id,
+            card=AlarmAnalystCard.model_validate(shaped),
+        )
+        for payload in {
+            **legacy_cards,
+            **_load_cards_for_chat_from_db(chat.id),
+        }.values()
+        if (shaped := _shape_alarm_analyst_card_payload(payload))
+        and shaped["source"]["chatId"] == chat.id
+    ]
+    if system_alarm_chat and cards:
+        cards = [max(cards, key=_alarm_analyst_card_quality)]
+
+    return {
+        "chatId": chat.id,
+        "sessionId": chat.session_id,
+        "userId": chat.user_id,
+        "channel": chat.channel,
+        "readOnly": system_alarm_chat and scope is not None,
+        "status": await workspace.task_tracker.get_status(chat.id),
+        "messages": agentscope_msg_to_message(messages),
+        "cards": [card.model_dump(by_alias=True) for card in cards],
+    }
 
 
 @router.patch("/alarm-registry/records/{alarm_id}/status")

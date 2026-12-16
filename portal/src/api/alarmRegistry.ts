@@ -1,4 +1,5 @@
 import { requestPortalApi } from "./portalWorkorders";
+import type { AlarmAnalystCardV1 } from "../alarm-analyst/shared";
 
 export interface AlarmRegistryRecord {
   alarmId: string;
@@ -37,6 +38,24 @@ export interface AlarmRegistryListResponse {
 export interface AlarmRegistryStatsResponse {
   total: number;
   byStatus: Record<string, number>;
+}
+
+export interface AlarmRegistryConversation {
+  chatId: string;
+  sessionId: string;
+  userId: string;
+  channel: string;
+  status: string;
+  readOnly: boolean;
+  messages: Parameters<typeof import("../pages/digital-employee/helpers").normalizeRemoteHistoryMessages>[0];
+  cards: AlarmAnalystCardV1[];
+}
+
+export function getAlarmRegistryConversation(alarmId: string, signal?: AbortSignal) {
+  return requestPortalApi<AlarmRegistryConversation>(
+    `/alarm-registry/records/${encodeURIComponent(alarmId)}/conversation`,
+    { signal },
+  );
 }
 
 export async function listAlarmRegistryRecords(params: {

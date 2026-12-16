@@ -558,6 +558,8 @@ export default function DigitalEmployeePage({
     setHistoryVisible,
     historyLoading,
     historyError,
+    viewingAlarmHistory,
+    alarmHistoryReadOnly,
     remoteSessions,
     isCreatingChat,
     isStreaming,
@@ -1880,7 +1882,7 @@ export default function DigitalEmployeePage({
           ) : isSelfMonitorMode ? (
             renderDeferredPanel(<SelfMonitorPanel />)
           ) : isAlarmRegistryMode ? (
-            renderDeferredPanel(<AlarmRegistryPanel pageTheme={pageTheme} onOpenChat={(chatId, sessionId) => {
+            renderDeferredPanel(<AlarmRegistryPanel pageTheme={pageTheme} onOpenChat={(alarmId, chatId, sessionId) => {
               const employee = getEmployeeById("fault");
               if (employee) {
                 navigateToEmployeePage(employee, {
@@ -1892,6 +1894,7 @@ export default function DigitalEmployeePage({
                       sessionId: sessionId || chatId,
                       chatId,
                       source: "alarm-registry",
+                      alarmId,
                     },
                   },
                 });
@@ -2080,6 +2083,11 @@ export default function DigitalEmployeePage({
                     chatMessagesRef={chatMessagesRef}
                     messagesEndRef={messagesEndRef}
                     safeMessages={safeMessages}
+                    historyNotice={viewingAlarmHistory
+                      ? historyError || (historyLoading ? "正在加载关联对话…" : safeMessages.length ? "" : "这条告警的关联会话暂无记录。")
+                      : ""}
+                    historyNoticeIsError={Boolean(viewingAlarmHistory && historyError)}
+                    readOnly={alarmHistoryReadOnly}
                     remoteAgentId={remoteAgentId}
                     currentEmployeeBase={currentEmployeeBase}
                     isStreaming={isStreaming}

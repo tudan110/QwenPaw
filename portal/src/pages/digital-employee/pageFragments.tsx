@@ -810,6 +810,9 @@ export function EmployeeChatMainPanel({
   chatMessagesRef,
   messagesEndRef,
   safeMessages,
+  historyNotice,
+  historyNoticeIsError,
+  readOnly,
   remoteAgentId,
   currentEmployeeBase,
   isStreaming,
@@ -866,6 +869,9 @@ export function EmployeeChatMainPanel({
   chatMessagesRef: MutableRefObject<HTMLDivElement | null>;
   messagesEndRef: MutableRefObject<HTMLDivElement | null>;
   safeMessages: ChatMessageRecord[];
+  historyNotice?: string;
+  historyNoticeIsError?: boolean;
+  readOnly?: boolean;
   remoteAgentId: string;
   currentEmployeeBase: DigitalEmployee | null;
   isStreaming: boolean;
@@ -926,6 +932,11 @@ export function EmployeeChatMainPanel({
         onScroll={onChatMessagesScroll}
         onWheelCapture={onChatMessagesWheelCapture}
       >
+        {historyNotice && (
+          <p role={historyNoticeIsError ? "alert" : "status"} className="chat-history-notice">
+            {historyNotice}
+          </p>
+        )}
         {safeMessages.map((message) => (
           <ChatMessageItem
             agentId={remoteAgentId}
@@ -972,16 +983,16 @@ export function EmployeeChatMainPanel({
             ref={chatInputRef}
             rows={1}
             value={inputMessage}
-            disabled={isInteractionLocked}
+            disabled={isInteractionLocked || readOnly}
             onBlur={onComposerBlur}
             onClick={onInputSelection}
             onChange={onComposerChange}
             onKeyDown={onComposerKeyDown}
             onKeyUp={onInputSelection}
-            placeholder={`向 ${visibleEmployee.name} 描述您的需求...（Enter 发送，Shift+Enter 换行）`}
+            placeholder={readOnly ? "自动分析历史，仅供查看" : `向 ${visibleEmployee.name} 描述您的需求...（Enter 发送，Shift+Enter 换行）`}
           />
           <div className="portal-home-composer-footer">
-            {!isAlarmWorkbenchMode ? (
+            {!isAlarmWorkbenchMode && !readOnly ? (
               <div className="portal-home-quick-actions">
                 {safeQuickCommands.map((command) => (
                   <button
@@ -1013,7 +1024,7 @@ export function EmployeeChatMainPanel({
                       : "send-btn"
                 }
                 onClick={onPrimaryAction}
-                disabled={isCreatingChat && !isConversationRunning}
+                disabled={readOnly || (isCreatingChat && !isConversationRunning)}
                 aria-label={isConversationRunning ? "停止聊天" : "发送消息"}
               >
                 {isConversationRunning ? (

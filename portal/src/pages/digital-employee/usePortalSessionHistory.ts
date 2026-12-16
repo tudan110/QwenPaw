@@ -194,7 +194,7 @@ export function usePortalSessionHistory({
       return;
     }
 
-    if (isRemoteEmployee && openSession.source === "alarm-registry" && openSession.chatId) {
+    if (isRemoteEmployee && openSession.source === "alarm-registry" && openSession.chatId && openSession.alarmId) {
       navigate(`${locationPathname}${locationSearch}`, {
         replace: true,
         state: {},
@@ -202,8 +202,7 @@ export function usePortalSessionHistory({
       void handleSelectHistory({
         id: openSession.chatId,
         sessionId: openSession.sessionId,
-        userId: "default",
-        channel: "console",
+        alarmId: openSession.alarmId,
         title: "告警分析",
       });
       return;

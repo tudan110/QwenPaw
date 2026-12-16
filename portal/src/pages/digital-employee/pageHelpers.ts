@@ -929,6 +929,7 @@ export type PortalLocationState = {
     sessionId: string;
     chatId?: string;
     source?: "alarm-registry";
+    alarmId?: string;
   };
   workbenchInitialPrompt?: {
     token: string;
@@ -995,6 +996,7 @@ export type SessionRecord = {
   updatedAt?: string;
   messages?: any[];
   sessionId?: string;
+  alarmId?: string;
   userId?: string;
   channel?: string;
   status?: string;

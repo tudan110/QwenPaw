@@ -11,7 +11,7 @@ import "./alarmRegistryPanel.css";
 
 type AlarmRegistryPanelProps = {
   pageTheme: "light" | "dark";
-  onOpenChat?: (chatId: string, sessionId?: string) => void;
+  onOpenChat?: (alarmId: string, chatId: string, sessionId?: string) => void;
 };
 
 type StatusFilter = "all" | "active" | "resolved" | "ignored";
@@ -365,7 +365,7 @@ export function AlarmRegistryPanel({ pageTheme, onOpenChat }: AlarmRegistryPanel
                     <button
                       className="alarm-registry-action-btn tone-blue"
                       title="查看关联对话"
-                      onClick={() => onOpenChat(record.chatId, record.sessionId)}
+                      onClick={() => onOpenChat(record.alarmId, record.chatId, record.sessionId)}
                     >
                       <i className="fas fa-comments" />
                     </button>

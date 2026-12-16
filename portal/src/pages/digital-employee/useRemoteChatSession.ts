@@ -17,6 +17,7 @@ import {
 } from "../../api/copawChat";
 import { stopResult, type StopFeedback, type StopStatus } from "./evidenceDisplay";
 import { getFaultDisposalHistory } from "../../api/faultDisposalBridge";
+import { getAlarmRegistryConversation } from "../../api/alarmRegistry";
 import { isManualFaultAdviceOnly, manualFaultRequestContext } from "../../fault-scenario/manualGuidance";
 import {
   buildAlarmAnalystCardRequest,
@@ -131,6 +132,9 @@ export function useRemoteChatSession({
   const [historyVisible, setHistoryVisible] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState("");
+  const [viewingAlarmHistory, setViewingAlarmHistory] = useState(false);
+  const [alarmHistoryReadOnly, setAlarmHistoryReadOnly] = useState(false);
+  const historyRequestRef = useRef(0);
   const [remoteSessions, setRemoteSessions] = useState<any[]>([]);
   const [isCreatingChat, setIsCreatingChat] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
@@ -1161,6 +1165,11 @@ export function useRemoteChatSession({
     }
 
     stopActiveStream(false, { silent: true });
+    const requestId = ++historyRequestRef.current;
+    const fromAlarmRegistry = Boolean(session.alarmId);
+    setViewingAlarmHistory(fromAlarmRegistry);
+    setAlarmHistoryReadOnly(fromAlarmRegistry);
+    if (fromAlarmRegistry) setMessages([]);
     setHistoryLoading(true);
     setHistoryError("");
 
@@ -1173,7 +1182,31 @@ export function useRemoteChatSession({
       let recoveredTraceReply = false;
       let enhancementSessionId = String(session?.sessionId || "").trim();
 
-      if (isPortalFaultWorkbench) {
+      if (fromAlarmRegistry) {
+        const alarmHistory = await getAlarmRegistryConversation(session.alarmId);
+        if (historyRequestRef.current !== requestId) return;
+        history = alarmHistory;
+        enhancementSessionId = alarmHistory.sessionId;
+        session = {
+          ...session,
+          id: alarmHistory.chatId,
+          userId: alarmHistory.userId,
+          channel: alarmHistory.channel,
+        };
+        nextMessages = mergeAlarmAnalystCards(
+          normalizeRemoteHistoryMessages(alarmHistory.messages, nextEmployee, session),
+          alarmHistory.cards,
+        );
+        for (const card of alarmHistory.cards) {
+          if (!nextMessages.some((message: any) => message.alarmAnalystCard === card)) {
+            nextMessages.push(createAgentMessage(nextEmployee, {
+              id: `alarm-card-${card.source.messageId}`,
+              alarmAnalystCard: card,
+            }));
+          }
+        }
+        setAlarmHistoryReadOnly(alarmHistory.readOnly);
+      } else if (isPortalFaultWorkbench) {
         try {
           const portalHistory = await getFaultDisposalHistory(
             session.sessionId || "",
@@ -1302,7 +1335,7 @@ export function useRemoteChatSession({
         ).trim();
       }
 
-      if (enhancementSessionId) {
+      if (enhancementSessionId && !fromAlarmRegistry) {
         nextMessages = await hydrateAlarmAnalystCardsForHistory({
           messages: nextMessages || [],
           chatId: session.id,
@@ -1313,9 +1346,10 @@ export function useRemoteChatSession({
         });
       }
 
+      if (historyRequestRef.current !== requestId) return;
       const selectedSessionId = enhancementSessionId || session.sessionId || "";
       const selectedStatus =
-        recoveredTraceReply
+        recoveredTraceReply || history.readOnly
           ? "idle"
           : isRunningRemoteStatus(history.status) || isRunningRemoteStatus(session.status)
             ? "running"
@@ -1345,9 +1379,11 @@ export function useRemoteChatSession({
         }, 0);
       }
     } catch (error: any) {
-      setHistoryError(error.message || "获取聊天历史失败");
+      if (historyRequestRef.current === requestId) {
+        setHistoryError(error.message || "获取聊天历史失败");
+      }
     } finally {
-      setHistoryLoading(false);
+      if (historyRequestRef.current === requestId) setHistoryLoading(false);
     }
   }, [hydrateAlarmAnalystCardsForHistory, reconnectRunningChat, stopActiveStream]);
 
@@ -1520,6 +1556,7 @@ export function useRemoteChatSession({
     if (
       !nextEmployee ||
       !nextRemoteAgentId ||
+      alarmHistoryReadOnly ||
       isStreamingRef.current ||
       isCreatingChatRef.current
     ) {
@@ -1673,7 +1710,7 @@ export function useRemoteChatSession({
     }
 
     return streamSucceeded;
-  }, [clearStopFeedback, refreshRemoteSessions, approvalMode.rememberForSession]);
+  }, [alarmHistoryReadOnly, clearStopFeedback, refreshRemoteSessions, approvalMode.rememberForSession]);
 
   const resetRemoteState = useCallback(({
     initialMessages = [],
@@ -1683,6 +1720,10 @@ export function useRemoteChatSession({
     clearHistoryError?: boolean;
   } = {}) => {
     stopActiveStream(false, { silent: true });
+    historyRequestRef.current += 1;
+    setHistoryLoading(false);
+    setViewingAlarmHistory(false);
+    setAlarmHistoryReadOnly(false);
     setCurrentChatStatus("idle");
     setHistoryVisible(false);
     if (clearHistoryError) {
@@ -1725,6 +1766,8 @@ export function useRemoteChatSession({
     setHistoryVisible,
     historyLoading,
     historyError,
+    viewingAlarmHistory,
+    alarmHistoryReadOnly,
     remoteSessions,
     isCreatingChat,
     isStreaming,
