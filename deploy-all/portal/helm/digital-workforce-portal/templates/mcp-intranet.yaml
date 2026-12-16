@@ -13,10 +13,6 @@ http {
   server {
     listen 8080;
     location = /mcp-servers/zhiguan {
-      allow 10.0.0.0/8;
-      allow 172.16.0.0/12;
-      allow 192.168.0.0/16;
-      deny all;
       proxy_http_version 1.1;
       proxy_set_header Host $proxy_host;
       proxy_set_header Connection "";
@@ -96,7 +92,7 @@ metadata:
   name: {{ $name }}
 spec:
   type: NodePort
-  # The proxy checks the real client IP; do not SNAT cross-node traffic here.
+  # Preserve client source IP when forwarding to a local proxy Pod.
   externalTrafficPolicy: Local
   selector:
     app.kubernetes.io/name: {{ $name }}
