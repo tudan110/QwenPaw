@@ -9,7 +9,10 @@ from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
 
 from qwenpaw.extensions.api.sso_token_middleware import SsoTokenMiddleware
-from qwenpaw.extensions.api import inoe_settings_store
+from qwenpaw.extensions.api import alarm_knowledge_access, inoe_settings_store
+from qwenpaw.extensions.integrations.agent_api_auth import (
+    subprocess_request_environment,
+)
 from qwenpaw.extensions.api.sso_auth import InoeTokenValidator
 
 
@@ -135,6 +138,36 @@ def test_empty_explicit_header_does_not_fall_back_to_cookie(client):
     )
     assert response.status_code == 401
     client.app.state.validator.validate.assert_not_awaited()
+
+
+async def test_automatic_alarm_knowledge_uses_platform_token_only_for_query(
+    client, monkeypatch
+):
+    monkeypatch.setattr(inoe_settings_store, "get_token", lambda: "platform-token")
+    validator = client.app.state.validator.validate
+    path = alarm_knowledge_access.QUERY_PATH
+    with alarm_knowledge_access.automatic_alarm_knowledge():
+        env = subprocess_request_environment({})
+        token = env[alarm_knowledge_access.ENV_KEY]
+        assert "platform-token" not in env.values()
+        headers = {alarm_knowledge_access.HEADER: token}
+        assert client.get(path, headers=headers).status_code == 403
+        assert client.post("/api/chats", headers=headers).status_code == 403
+        assert (
+            client.post(
+                path, headers={**headers, "X-Inoe-Token": "user-token"}
+            ).status_code
+            == 401
+        )
+        validator.assert_not_awaited()
+        assert client.post(path, headers=headers).status_code == 200
+        assert validator.await_args.args[0] == "platform-token"
+        monkeypatch.setattr(inoe_settings_store, "get_token", lambda: "")
+        assert client.post(path, headers=headers).status_code == 401
+        validator.assert_awaited_once()
+
+    assert client.post(path, headers=headers).status_code == 401
+    assert alarm_knowledge_access.ENV_KEY not in subprocess_request_environment(env)
 
 
 @pytest.mark.parametrize("status", [502, 503, 504])

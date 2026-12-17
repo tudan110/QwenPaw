@@ -27,6 +27,7 @@ def isolate_config(monkeypatch):
         "ALARM_ANALYST_KNOWLEDGE_TIMEOUT_SECONDS",
         "QWENPAW_REQUEST_ACCESS_TOKEN",
         "QWENPAW_REQUEST_INOE_TOKEN",
+        "QWENPAW_REQUEST_ALARM_KNOWLEDGE_TOKEN",
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(knowledge, "_last_api_base_url", lambda: API_BASE)
@@ -114,6 +115,7 @@ def test_current_request_identity_reaches_local_knowledge(
 ):
     monkeypatch.setenv("QWENPAW_REQUEST_ACCESS_TOKEN", access)
     monkeypatch.setenv("QWENPAW_REQUEST_INOE_TOKEN", inoe)
+    monkeypatch.setenv("QWENPAW_REQUEST_ALARM_KNOWLEDGE_TOKEN", "alarm-grant")
     monkeypatch.setenv(
         "ALARM_ANALYST_KNOWLEDGE_API_TOKEN", "stale-shared-token"
     )
@@ -122,6 +124,24 @@ def test_current_request_identity_reaches_local_knowledge(
     headers = post.call_args.kwargs["headers"]
     assert headers[header] == value
     assert "Authorization" not in headers
+    assert "X-QwenPaw-Alarm-Knowledge-Token" not in headers
+
+
+def test_automatic_alarm_credential_targets_only_the_local_api(
+    monkeypatch, payload
+):
+    monkeypatch.setenv("QWENPAW_REQUEST_ALARM_KNOWLEDGE_TOKEN", "alarm-grant")
+    post, _ = mock_post(monkeypatch, payload)
+    assert knowledge.query_knowledge("锁等待")["status"] == "retrieved"
+    headers = post.call_args.kwargs["headers"]
+    assert headers["X-QwenPaw-Alarm-Knowledge-Token"] == "alarm-grant"
+    assert "X-Inoe-Token" not in headers
+    post.reset_mock()
+    result = knowledge.query_knowledge(
+        "锁等待", api_base_url="https://remote.example/api/portal"
+    )
+    assert result["attempted"] is False
+    post.assert_not_called()
 
 
 @pytest.mark.parametrize(

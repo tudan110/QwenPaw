@@ -32,6 +32,7 @@ from .access_policy import (
     requires_admin,
 )
 from .model_access import verify_model_service_key
+from . import alarm_knowledge_access
 from .collaboration_access import (
     CURRENT_COLLABORATION_TOKEN,
     HEADER as COLLABORATION_HEADER,
@@ -147,11 +148,13 @@ class SsoTokenMiddleware:
             else ""
         )
         has_collaboration = COLLABORATION_HEADER in request.headers
+        has_alarm_knowledge = alarm_knowledge_access.HEADER in request.headers
         if (
             disabled
             and not local_token
             and not token
             and not has_collaboration
+            and not has_alarm_knowledge
         ):
             from qwenpaw.extensions.security.execution_policy import (
                 enabled as production_guards_enabled,
@@ -179,6 +182,7 @@ class SsoTokenMiddleware:
             and not local_token
             and not model_key
             and not has_collaboration
+            and not has_alarm_knowledge
         ):
             response = JSONResponse(
                 status_code=401,
@@ -193,7 +197,39 @@ class SsoTokenMiddleware:
             await response(scope, receive, send)
             return
         try:
-            if has_collaboration:
+            if has_alarm_knowledge:
+                if (
+                    request.method != "POST"
+                    or path != alarm_knowledge_access.QUERY_PATH
+                ):
+                    raise HTTPException(403, "告警知识库凭据仅用于检索")
+                if (
+                    has_collaboration
+                    or local_token
+                    or token
+                    or request.cookies
+                    or "Authorization" in request.headers
+                    or "X-Inoe-Token" in request.headers
+                    or "X-QwenPaw-Access-Token" in request.headers
+                    or not alarm_knowledge_access.is_active(
+                        request.headers[alarm_knowledge_access.HEADER]
+                    )
+                ):
+                    raise HTTPException(401, "告警知识库凭据无效")
+                platform_token = inoe_settings_store.get_token()
+                if not platform_token:
+                    raise HTTPException(401, "平台未配置 INOE 访问令牌")
+                await self.validator.validate(
+                    platform_token,
+                    sso_settings_store.get_userinfo_url(),
+                    use_cache=True,
+                )
+                identity = AccessIdentity(
+                    user={"service": "alarm_knowledge"},
+                    inoe_token="",
+                    source="alarm_knowledge",
+                )
+            elif has_collaboration:
                 if (
                     local_token
                     or token

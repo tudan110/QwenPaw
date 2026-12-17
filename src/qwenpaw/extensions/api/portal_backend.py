@@ -887,6 +887,26 @@ async def _ensure_portal_real_alarm_sessions(
     if console_channel is None:
         return result
 
+    stream_one = console_channel.stream_one
+    if takeover_source == "auto-poll":
+        from contextlib import nullcontext
+
+        from .alarm_knowledge_access import automatic_alarm_knowledge
+        from qwenpaw.constant import EnvVarLoader
+
+        async def stream_with_knowledge_access(payload):
+            sso_required = EnvVarLoader.get_str(
+                "QWENPAW_SSO_TOKEN_REQUIRED", "true"
+            ).strip().lower() not in {"false", "0", "no", "off"}
+            use_platform = (
+                sso_required and not inoe_settings_store.has_user_inoe_context()
+            )
+            with automatic_alarm_knowledge() if use_platform else nullcontext():
+                async for event in console_channel.stream_one(payload):
+                    yield event
+
+        stream_one = stream_with_knowledge_access
+
     async with PORTAL_REAL_ALARM_ENSURE_LOCK:
         chats = await workspace.chat_manager.list_chats()
         chats_by_session = {
@@ -1004,7 +1024,7 @@ async def _ensure_portal_real_alarm_sessions(
             queue, started = await workspace.task_tracker.attach_or_start(
                 chat.id,
                 _build_portal_real_alarm_payload(session_id, alarm),
-                console_channel.stream_one,
+                stream_one,
             )
             # Record send time for dedup window
             _portal_real_alarm_last_sent[session_id] = time.monotonic()

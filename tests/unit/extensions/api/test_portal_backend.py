@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
@@ -15,7 +16,10 @@ from qwenpaw.app.chats.models import ChatSpec
 from qwenpaw.extensions.api.alarm_analyst_card_models import (
     AlarmAnalystCardRecommendation,
 )
-from qwenpaw.extensions.api import portal_backend
+from qwenpaw.extensions.api import alarm_knowledge_access, portal_backend
+from qwenpaw.extensions.integrations.agent_api_auth import (
+    subprocess_request_environment,
+)
 
 
 class _FakeChatManager:
@@ -2207,6 +2211,59 @@ def test_real_alarms_route_keeps_alarm_workorders_route_unchanged(
     assert real_alarms_response.status_code == 200
     assert workorders_response.json()["total"] == 2
     assert real_alarms_response.json()["total"] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("source", "sso_required", "has_grant"),
+    [("auto-poll", True, True), ("manual-trigger", True, False),
+     ("auto-poll", False, False)],
+)
+async def test_only_automatic_sso_alarm_runs_get_knowledge_access(
+    monkeypatch, source, sso_required, has_grant
+):
+    monkeypatch.setenv("QWENPAW_SSO_TOKEN_REQUIRED", str(sso_required).lower())
+    stream_tokens = []
+
+    async def stream_one(payload):
+        token = subprocess_request_environment({}).get(
+            alarm_knowledge_access.ENV_KEY, ""
+        )
+        stream_tokens.append(token)
+        assert alarm_knowledge_access.is_active(token) == has_grant
+        yield "data: ready\n\n"
+
+    async def attach_or_start(chat_id, payload, stream):
+        assert not alarm_knowledge_access.current_token.get()
+        assert [event async for event in stream(payload)] == ["data: ready\n\n"]
+        return asyncio.Queue(), True
+
+    workspace = SimpleNamespace(
+        channel_manager=SimpleNamespace(
+            get_channel=AsyncMock(return_value=SimpleNamespace(stream_one=stream_one))
+        ),
+        chat_manager=SimpleNamespace(
+            list_chats=AsyncMock(return_value=[]),
+            get_or_create_chat=AsyncMock(return_value=SimpleNamespace(id="chat")),
+        ),
+        task_tracker=SimpleNamespace(attach_or_start=attach_or_start),
+    )
+    monkeypatch.setattr(
+        portal_backend, "_get_portal_employee_workspace",
+        AsyncMock(return_value=workspace),
+    )
+    monkeypatch.setattr(portal_backend, "get_alarm_record", lambda _: None)
+    monkeypatch.setattr(portal_backend, "_update_portal_real_alarm_registry_safe", lambda **_: None)
+    monkeypatch.setattr(portal_backend, "_drain_portal_real_alarm_stream", AsyncMock())
+    monkeypatch.setattr(portal_backend, "_portal_real_alarm_last_sent", {})
+
+    summary = await portal_backend._ensure_portal_real_alarm_sessions(
+        None, {"items": [{"id": "alarm-1"}]}, takeover_source=source,
+    )
+
+    assert summary["started"] == 1
+    assert bool(stream_tokens[0]) == has_grant
+    assert not alarm_knowledge_access.is_active(stream_tokens[0])
 
 
 @pytest.mark.asyncio

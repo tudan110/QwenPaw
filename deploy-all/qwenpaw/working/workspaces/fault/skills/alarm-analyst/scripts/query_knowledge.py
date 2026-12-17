@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 import requests
 
 DEFAULT_TIMEOUT_SECONDS = 60
+_ALARM_KNOWLEDGE_HEADER = "X-QwenPaw-Alarm-Knowledge-Token"
 
 
 def _last_api_base_url() -> str:
@@ -120,7 +121,9 @@ def _request_headers(base_url: str) -> dict[str, str]:
     headers = {"Accept": "application/json", "X-Agent-Id": "fault"}
     access = os.getenv("QWENPAW_REQUEST_ACCESS_TOKEN", "").strip()
     inoe = os.getenv("QWENPAW_REQUEST_INOE_TOKEN", "").strip()
-    if access or inoe:
+    explicit = os.getenv("ALARM_ANALYST_KNOWLEDGE_API_TOKEN", "").strip()
+    alarm = os.getenv("QWENPAW_REQUEST_ALARM_KNOWLEDGE_TOKEN", "").strip()
+    if access or inoe or (alarm and not explicit):
         target = urlsplit(base_url)
         trusted = urlsplit(_last_api_base_url())
         loopbacks = {"localhost", "127.0.0.1", "::1"}
@@ -135,21 +138,23 @@ def _request_headers(base_url: str) -> dict[str, str]:
             and target.path.rstrip("/") == trusted.path.rstrip("/")
         ):
             raise ValueError("不能向非受信任知识库地址传递请求身份")
-        headers["X-QwenPaw-Access-Token" if access else "X-Inoe-Token"] = (
-            access or inoe
+        if access or inoe:
+            headers["X-QwenPaw-Access-Token" if access else "X-Inoe-Token"] = (
+                access or inoe
+            )
+        elif target.hostname in loopbacks:
+            headers[_ALARM_KNOWLEDGE_HEADER] = alarm
+        else:
+            raise ValueError("后台告警知识库凭据仅可用于本机接口")
+    elif explicit:
+        if explicit.lower().startswith("bearer "):
+            explicit = explicit[7:].strip()
+        header = (
+            "X-QwenPaw-Access-Token"
+            if explicit.startswith("qp1.")
+            else "X-Inoe-Token"
         )
-    else:
-        token = os.getenv("ALARM_ANALYST_KNOWLEDGE_API_TOKEN", "").strip()
-        if token:
-            if token.lower().startswith("bearer "):
-                token = token[7:].strip()
-            headers[
-                (
-                    "X-QwenPaw-Access-Token"
-                    if token.startswith("qp1.")
-                    else "X-Inoe-Token"
-                )
-            ] = token
+        headers[header] = explicit
     return headers
 
 
