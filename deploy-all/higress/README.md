@@ -43,9 +43,9 @@
 
 ### 无证书的可信内网入口
 
-由父包的一键安装传入 `MCP_INTRANET_IP`（固定的、TeleAgent 可访问的节点 RFC1918 IPv4）和可选 `MCP_INTRANET_NODE_PORT`（默认 `31080`）。Chart 通过同一组 values 创建专用 HTTP NodePort 和生成 `publicBaseUrl`，不改变 Portal、QwenPaw、Higress 的原有 Service。代理沿用已交付的 Portal 镜像，不使用 Portal 的网页配置，不增加镜像；仅转发精确路径 `/mcp-servers/zhiguan`，其他路径返回 `404`，保留个人 `X-API-Key` 和 MCP 流式响应。
+由父包的一键安装传入 `MCP_INTRANET_IP`（固定的、TeleAgent 可访问的入口 IPv4，支持私网和公网地址）和可选 `MCP_INTRANET_NODE_PORT`（默认 `31080`）。Chart 通过同一组 values 创建专用 HTTP NodePort 和生成 `publicBaseUrl`，不改变 Portal、QwenPaw、Higress 的原有 Service。代理沿用已交付的 Portal 镜像，不使用 Portal 的网页配置，不增加镜像；仅转发精确路径 `/mcp-servers/zhiguan`，其他路径返回 `404`，保留个人 `X-API-Key` 和 MCP 流式响应。
 
-不启用时不创建入口。HTTP 明文传输 Key，仅用于可信内网；部署方仍须在外层防火墙限制访问网段，不能转发到公网。入口过滤 RFC1918 客户端地址，且 NodePort 使用本地转发保留客户端源 IP；所选节点须有代理 Pod 和预加载镜像。已有 HTTPS 地址时先清空旧 `publicBaseUrl`（含旧 global 覆盖）。已有托管 HTTP 配置的升级会复用历史 values；停用时显式将 `global.zhiguanMcpIntranet` 设为 `null`，并移除安装参数。
+不启用时不创建入口。入口代理不按来源 IP 拦截请求。HTTP 明文传输 Key，建议仅在可信网络使用，公网应使用 HTTPS。NodePort 使用本地转发保留客户端源 IP；所选节点须有代理 Pod 和预加载镜像。已有 HTTPS 地址时先清空旧 `publicBaseUrl`（含旧 global 覆盖）。已有托管 HTTP 配置的升级会复用历史 values；停用时显式将 `global.zhiguanMcpIntranet` 设为 `null`，并移除安装参数。
 
 ## 从本仓库构建 AMD64
 

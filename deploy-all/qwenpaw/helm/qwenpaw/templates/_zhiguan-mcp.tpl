@@ -3,8 +3,8 @@
 {{- if $cfg.host -}}
 {{- $host := toString $cfg.host -}}
 {{- $octet := "(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])" -}}
-{{- if not (regexMatch (printf "^(10\\.%s|172\\.(1[6-9]|2[0-9]|3[01])|192\\.168)\\.%s\\.%s$" $octet $octet $octet) $host) -}}
-{{- fail "global.zhiguanMcpIntranet.host must be an RFC1918 IPv4 address" -}}
+{{- if not (regexMatch (printf "^%s\\.%s\\.%s\\.%s$" $octet $octet $octet $octet) $host) -}}
+{{- fail "global.zhiguanMcpIntranet.host must be a valid IPv4 address" -}}
 {{- end -}}
 {{- $port := toString (get $cfg "nodePort") -}}
 {{- if not (hasKey $cfg "nodePort") -}}{{- $port = "31080" -}}{{- end -}}
