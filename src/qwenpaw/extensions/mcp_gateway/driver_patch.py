@@ -9,14 +9,17 @@ security 的安装方式一致，核心目录零改动）：
   配了令牌透传的平台工具）；其它 MCP（第三方等）行为不变，绝不外发用户令牌。
 * 每次工具调用开一个短会话，``Authorization: Bearer <登录人令牌>``，调完即关；
   共享长连接仍只用于发现工具（tools/list）。
-* 没有登录人（定时任务、后台任务）时直接拒绝，不回落到任何共享/超管凭据。
+* 自动告警可用平台令牌调用内部 Higress 上指定的只读工具；其他无登录人调用仍拒绝。
 """
 
 from __future__ import annotations
 
 import copy
 import logging
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import wraps
+from threading import Event
 from typing import Any
 
 from .config import INTERNAL_KEY_PLACEHOLDER, load_settings
@@ -25,6 +28,54 @@ logger = logging.getLogger(__name__)
 
 _PATCH_MARK = "_zhiguan_per_user_mcp_patched"
 _KEY_PATCH_MARK = "_zhiguan_internal_key_patched"
+_automatic_alarm_scope: ContextVar[Event | None] = ContextVar(
+    "automatic_alarm_mcp_scope", default=None,
+)
+_AUTOMATIC_ALARM_TOOLS = {
+    "alarm": {"queryHistoricalAlarms"},
+    "cmdb-query": {"searchCiInstances", "getCiInstance", "getCiRelations"},
+    "inspection": {"getMetricDefinitions", "getMetricData"},
+    "resource": {"querySyslogLogs", "getSyslogLogDetail"},
+}
+
+
+@contextmanager
+def automatic_alarm_mcp():
+    """Allow approved MCP reads for this analysis and its child tasks."""
+    active = Event()
+    active.set()
+    scope = _automatic_alarm_scope.set(active)
+    try:
+        yield
+    finally:
+        active.clear()
+        _automatic_alarm_scope.reset(scope)
+
+
+def _automatic_alarm_platform_token(
+    server: str, endpoint: dict[str, Any], tool_name: str,
+) -> str:
+    active = _automatic_alarm_scope.get()
+    if active is None or not active.is_set():
+        return ""
+    if (
+        tool_name not in _AUTOMATIC_ALARM_TOOLS.get(server, ())
+        or endpoint.get("transport") != "streamable_http"
+    ):
+        return ""
+    base_url = load_settings().internal_mcp_base_url
+    if not base_url or endpoint.get("url") != base_url + server:
+        return ""
+
+    from qwenpaw.extensions.api.inoe_settings_store import (
+        get_token,
+        has_user_inoe_context,
+    )
+    from qwenpaw.extensions.api.sso_auth import normalize_token
+
+    if has_user_inoe_context():
+        return ""
+    return normalize_token(get_token())
 
 
 def substitute_internal_key(headers: dict[str, str] | None, url: str,
@@ -140,6 +191,10 @@ def make_per_user_execute(original, *, client_cls, resolve_binding,
         if not prefixes or not is_per_user_endpoint(endpoint, prefixes):
             return await original(self, credential, context, **kwargs)
         token = token_getter()
+        if not token:
+            token = _automatic_alarm_platform_token(
+                self.name, endpoint, str(kwargs.get("tool_name") or ""),
+            )
         if not token:
             raise PermissionError(
                 "该 MCP 工具按调用人本人权限取数，当前没有登录人身份"

@@ -632,6 +632,55 @@ class DriverPatchTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(PermissionError):
             await self.make("")(handler, None, None, tool_name="q")
 
+    async def test_automatic_alarm_token_is_scoped_to_internal_read_tools(self):
+        from qwenpaw.extensions.api import inoe_settings_store
+
+        handler = _Handler(self.PREFIX + "cmdb-query")
+        handler._card.name = "cmdb-query"
+        execute = self.make("")
+        with (
+            mock.patch.object(driver_patch, "load_settings",
+                              return_value=mock.Mock(internal_mcp_base_url=self.PREFIX)),
+            mock.patch.object(inoe_settings_store, "get_token",
+                              return_value="platform-token") as get_token,
+            driver_patch.automatic_alarm_mcp(),
+        ):
+            for url, tool in (
+                (self.PREFIX + "cmdb-query", "deleteCi"),
+                (self.PREFIX + "resource", "getCiInstance"),
+                (self.PREFIX + "cmdb-query?other=1", "getCiInstance"),
+            ):
+                with self.subTest(url=url, tool=tool), self.assertRaises(PermissionError):
+                    handler._card.endpoint["url"] = url
+                    await execute(handler, None, None, tool_name=tool)
+            get_token.assert_not_called()
+
+            handler._card.endpoint["url"] = self.PREFIX + "cmdb-query"
+            result = await self.make("user-token")(handler, None, None, tool_name="getCiInstance")
+            self.assertEqual(result["auth"], "Bearer user-token")
+            get_token.assert_not_called()
+
+            with mock.patch.object(inoe_settings_store, "has_user_inoe_context", return_value=True):
+                with self.assertRaises(PermissionError):
+                    await execute(handler, None, None, tool_name="getCiInstance")
+            get_token.assert_not_called()
+
+            result = await execute(handler, None, None, tool_name="getCiInstance")
+            self.assertEqual(result["auth"], "Bearer platform-token")
+            get_token.assert_called_once_with()
+
+            ready = asyncio.Event()
+
+            async def late_call():
+                await ready.wait()
+                return await execute(handler, None, None, tool_name="getCiInstance")
+
+            late_task = asyncio.create_task(late_call())
+
+        ready.set()
+        with self.assertRaises(PermissionError):
+            await late_task
+
     async def test_other_servers_untouched(self):
         handler = _Handler("http://third-party.example/mcp")
         result = await self.make("user-jwt")(handler, None, None, tool_name="q")

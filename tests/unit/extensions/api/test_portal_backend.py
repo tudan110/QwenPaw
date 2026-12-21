@@ -20,6 +20,7 @@ from qwenpaw.extensions.api import alarm_knowledge_access, portal_backend
 from qwenpaw.extensions.integrations.agent_api_auth import (
     subprocess_request_environment,
 )
+from qwenpaw.extensions.mcp_gateway import driver_patch
 
 
 class _FakeChatManager:
@@ -2215,14 +2216,21 @@ def test_real_alarms_route_keeps_alarm_workorders_route_unchanged(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("source", "sso_required", "has_grant"),
-    [("auto-poll", True, True), ("manual-trigger", True, False),
-     ("auto-poll", False, False)],
+    ("source", "sso_required", "has_user", "has_grant", "has_mcp_scope"),
+    [
+        ("auto-poll", True, False, True, True),
+        ("manual-trigger", True, False, False, False),
+        ("auto-poll", False, False, False, True),
+        ("auto-poll", True, True, False, False),
+    ],
 )
-async def test_only_automatic_sso_alarm_runs_get_knowledge_access(
-    monkeypatch, source, sso_required, has_grant
+async def test_automatic_alarm_scopes_knowledge_and_mcp_access(
+    monkeypatch, source, sso_required, has_user, has_grant, has_mcp_scope,
 ):
     monkeypatch.setenv("QWENPAW_SSO_TOKEN_REQUIRED", str(sso_required).lower())
+    monkeypatch.setattr(
+        portal_backend.inoe_settings_store, "has_user_inoe_context", lambda: has_user,
+    )
     stream_tokens = []
 
     async def stream_one(payload):
@@ -2231,6 +2239,8 @@ async def test_only_automatic_sso_alarm_runs_get_knowledge_access(
         )
         stream_tokens.append(token)
         assert alarm_knowledge_access.is_active(token) == has_grant
+        mcp_scope = driver_patch._automatic_alarm_scope.get()
+        assert bool(mcp_scope and mcp_scope.is_set()) == has_mcp_scope
         yield "data: ready\n\n"
 
     async def attach_or_start(chat_id, payload, stream):
@@ -2264,6 +2274,7 @@ async def test_only_automatic_sso_alarm_runs_get_knowledge_access(
     assert summary["started"] == 1
     assert bool(stream_tokens[0]) == has_grant
     assert not alarm_knowledge_access.is_active(stream_tokens[0])
+    assert driver_patch._automatic_alarm_scope.get() is None
 
 
 @pytest.mark.asyncio

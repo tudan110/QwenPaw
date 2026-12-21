@@ -893,19 +893,22 @@ async def _ensure_portal_real_alarm_sessions(
 
         from .alarm_knowledge_access import automatic_alarm_knowledge
         from qwenpaw.constant import EnvVarLoader
+        from qwenpaw.extensions.mcp_gateway.driver_patch import automatic_alarm_mcp
 
-        async def stream_with_knowledge_access(payload):
+        async def stream_with_automatic_alarm_access(payload):
             sso_required = EnvVarLoader.get_str(
                 "QWENPAW_SSO_TOKEN_REQUIRED", "true"
             ).strip().lower() not in {"false", "0", "no", "off"}
-            use_platform = (
-                sso_required and not inoe_settings_store.has_user_inoe_context()
-            )
-            with automatic_alarm_knowledge() if use_platform else nullcontext():
+            use_platform = not inoe_settings_store.has_user_inoe_context()
+            with (
+                automatic_alarm_mcp() if use_platform else nullcontext(),
+                automatic_alarm_knowledge()
+                if use_platform and sso_required else nullcontext(),
+            ):
                 async for event in console_channel.stream_one(payload):
                     yield event
 
-        stream_one = stream_with_knowledge_access
+        stream_one = stream_with_automatic_alarm_access
 
     async with PORTAL_REAL_ALARM_ENSURE_LOCK:
         chats = await workspace.chat_manager.list_chats()
