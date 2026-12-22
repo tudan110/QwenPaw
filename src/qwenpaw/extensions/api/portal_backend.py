@@ -56,6 +56,7 @@ from qwenpaw.extensions.api.alarm_analyst_card_models import (
 )
 from qwenpaw.extensions.api.alarm_analyst_card_service import (
     build_alarm_analyst_card,
+    build_alarm_analyst_topology,
     extract_display_fields as extract_card_display_fields,
     is_alarm_analyst_card_candidate,
 )
@@ -560,6 +561,9 @@ def _build_portal_real_alarm_prompt(alarm: dict[str, Any]) -> str:
         f"告警时间：{str(alarm.get('eventTime') or '').strip()}",
         f"告警摘要：{str(alarm.get('visibleContent') or '').strip()}",
         "请分析这条活动告警，并继续完成异常指标分析、根因分析、影响范围判断、处置建议与通知推送。",
+        "查资源拓扑时，先查本设备与直接关联对象（CMDB level=1，正向和反向），"
+        "再分别查第 2、3 层。高层查空时保留第一层证据；"
+        "接口 DOWN 告警还须按本端设备与端口核对 CMDB 的 LLDP 链路记录和对端告警。",
         "通知推送内容的章节顺序必须严格按照：异常指标 → 根因方向 → 处置建议。不允许调换顺序，不可省略异常指标。",
     ]
     return "\n".join(line for line in lines if line and not line.endswith("："))
@@ -3003,15 +3007,7 @@ def _extract_text_from_sse_message_content(content: Any) -> str:
     return ""
 
 
-def _collect_sse_report_messages(
-    chunks: list[str],
-) -> list[tuple[str, str]]:
-    """Parse collected SSE event strings and return ``(message_id, text)``
-    for every completed assistant message. The alarm analyst report is the
-    last candidate among them; keeping each message's real ``id`` lets the
-    eagerly-saved card de-duplicate with any later frontend backfill (the
-    frontend matches cards by that same backend message id)."""
-    messages: list[tuple[str, str]] = []
+def _iter_sse_message_events(chunks: list[str]):
     for chunk in chunks:
         chunk = chunk.strip()
         if not chunk.startswith("data:"):
@@ -3022,10 +3018,18 @@ def _collect_sse_report_messages(
         except (json.JSONDecodeError, ValueError):
             continue
         if (
-            event.get("object") == "message"
-            and event.get("role") == "assistant"
-            and event.get("type") == "message"
+            isinstance(event, dict) and event.get("object") == "message"
             and event.get("status") == "completed"
+        ):
+            yield event
+
+
+def _collect_sse_report_messages(chunks: list[str]) -> list[tuple[str, str]]:
+    """Keep completed assistant text and its original ID for card deduplication."""
+    messages: list[tuple[str, str]] = []
+    for event in _iter_sse_message_events(chunks):
+        if (
+            event.get("role") == "assistant" and event.get("type") == "message"
         ):
             text = _extract_text_from_sse_message_content(
                 event.get("content"),
@@ -3033,6 +3037,68 @@ def _collect_sse_report_messages(
             if text:
                 messages.append((str(event.get("id") or ""), text.strip()))
     return messages
+
+
+def _collect_alarm_cmdb_blocks(events) -> list[dict[str, str]]:
+    calls: dict[str, str] = {}
+    blocks = []
+    for event in events:
+        if event.get("type") not in {"plugin_call", "plugin_call_output"}:
+            continue
+        for item in event.get("content") or ():
+            data = item.get("data") if isinstance(item, dict) else None
+            if not isinstance(data, dict):
+                continue
+            name, call_id = data.get("name"), data.get("call_id")
+            if name not in {
+                "cmdb-query__getCiInstance", "cmdb-query__getCiRelations",
+                "cmdb-query__searchCiInstances",
+            } or not isinstance(call_id, str):
+                continue
+            if event["type"] == "plugin_call":
+                calls[call_id] = str(data.get("arguments") or "")
+            elif data.get("state") in (None, "", "success") and isinstance(
+                data.get("output"), str,
+            ):
+                blocks.append({
+                    "toolName": name,
+                    "inputContent": calls.get(call_id, ""),
+                    "outputContent": data["output"],
+                })
+    return blocks
+
+
+def _restore_alarm_card_topology(card: AlarmAnalystCard, messages: list[Any]) -> None:
+    """Use evidence from the saved report's own turn for pre-existing cards."""
+    if card.topology.edges:
+        return
+    report = _extract_alarm_analyst_card_candidate_text(
+        card.raw_report_markdown, allow_alarm_session_fallback=True,
+    )
+    turn_events = []
+    for message in messages:
+        event = message.model_dump(mode="json")
+        kind = event.get("type")
+        role = event.get("role")
+        if kind == "message" and role == "user":
+            turn_events.clear()
+        elif kind in {"plugin_call", "plugin_call_output"}:
+            turn_events.append(event)
+        elif kind == "message" and role == "assistant":
+            text = _extract_text_from_sse_message_content(event.get("content"))
+            candidate = _extract_alarm_analyst_card_candidate_text(
+                text, allow_alarm_session_fallback=True,
+            )
+            if not report or candidate != report:
+                continue
+            topology = build_alarm_analyst_topology(
+                card.raw_report_markdown, _collect_alarm_cmdb_blocks(turn_events),
+                root_id=card.root_cause.resource_id or "",
+                root_name=card.root_cause.resource_name or "",
+            )
+            if topology.nodes:
+                card.topology = topology
+            return
 
 
 def _try_persist_analysis_result_from_stream(
@@ -3052,6 +3118,7 @@ def _try_persist_analysis_result_from_stream(
         completed_messages = _collect_sse_report_messages(chunks)
         if not completed_messages:
             return False
+        cmdb_blocks = _collect_alarm_cmdb_blocks(_iter_sse_message_events(chunks))
         for chosen_id, report_markdown in reversed(completed_messages):
             message_id = chosen_id or f"auto-stream-{chat_id}"
             matched, _card, _used_existing = _persist_alarm_analyst_card_from_report(
@@ -3060,7 +3127,7 @@ def _try_persist_analysis_result_from_stream(
                 message_id=message_id,
                 employee_id="fault",
                 report_markdown=report_markdown,
-                process_blocks=[],
+                process_blocks=cmdb_blocks,
             )
             if matched:
                 return True
@@ -6213,6 +6280,9 @@ async def get_alarm_registry_conversation(request: Request, alarm_id: str):
     if system_alarm_chat and cards:
         cards = [max(cards, key=_alarm_analyst_card_quality)]
 
+    display_messages = agentscope_msg_to_message(messages)
+    for card in cards:
+        _restore_alarm_card_topology(card, display_messages)
     return {
         "chatId": chat.id,
         "sessionId": chat.session_id,
@@ -6220,7 +6290,7 @@ async def get_alarm_registry_conversation(request: Request, alarm_id: str):
         "channel": chat.channel,
         "readOnly": system_alarm_chat and scope is not None,
         "status": await workspace.task_tracker.get_status(chat.id),
-        "messages": agentscope_msg_to_message(messages),
+        "messages": display_messages,
         "cards": [card.model_dump(by_alias=True) for card in cards],
     }
 

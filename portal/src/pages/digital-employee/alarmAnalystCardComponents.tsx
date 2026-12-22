@@ -157,7 +157,7 @@ function buildStructuredTopologyChart(card: AlarmAnalystCardV1, highlightTokens:
           category: node?.category || 0,
           symbolSize: node?.symbolSize || 42,
           itemStyle:
-            card.topology.highlightedNodeIds?.includes(String(node?.id || node?.name || ""))
+            card.topology?.highlightedNodeIds?.includes(String(node?.id || node?.name || ""))
             || shouldHighlightNode(node?.id || node?.name || "", highlightTokens)
             ? { color: "#ef4444", borderColor: "#991b1b", borderWidth: 2 }
             : node?.itemStyle,
@@ -216,7 +216,15 @@ function buildReportTopologyChart(card: AlarmAnalystCardV1, highlightTokens: str
 
   try {
     const config = JSON.parse(rawChart) as Record<string, any>;
-    const series = Array.isArray(config.series) ? config.series : [];
+    const series = Array.isArray(config.series)
+      ? config.series.filter((item) => (
+        Array.isArray(item?.data) && (
+          (item.type === "tree" && item.data.some((node: any) => node?.children?.length))
+          || (item.type === "graph" && Array.isArray(item.links) && item.links.length)
+        )
+      ))
+      : [];
+    if (!series.length) return "";
     const nextSeries = series.map((item: any) => ({
       ...item,
       data: Array.isArray(item?.data)
@@ -228,14 +236,42 @@ function buildReportTopologyChart(card: AlarmAnalystCardV1, highlightTokens: str
       series: nextSeries,
     });
   } catch {
-    return rawChart;
+    return "";
   }
 }
 
 function buildTopologyChart(card: AlarmAnalystCardV1) {
   const highlightTokens = buildHighlightTokens(card);
-  return buildStructuredTopologyChart(card, highlightTokens)
-    || buildReportTopologyChart(card, highlightTokens);
+  const structuredChart = buildStructuredTopologyChart(card, highlightTokens);
+  if (structuredChart && card.topology?.edges?.length) {
+    return { chart: structuredChart, hasRelationships: true };
+  }
+  const reportChart = buildReportTopologyChart(card, highlightTokens);
+  if (reportChart) {
+    return { chart: reportChart, hasRelationships: true };
+  }
+  const resource = [
+    card.workorderProposal?.deviceName, card.rootCause.resourceName,
+    card.rootCause.resourceId, card.rootCause.ciId,
+  ].find((value) => value?.trim() && !isJunkValue(value));
+  const fallbackNode = {
+    id: "alarm-resource",
+    name: resource || "告警对象未识别",
+    symbolSize: 26,
+    itemStyle: { color: "#64748b" },
+  };
+  return {
+    chart: structuredChart || JSON.stringify({
+      series: [{
+        ...buildTopologySeries([fallbackNode], []),
+        left: 20,
+        right: 20,
+        label: { show: true, position: "bottom" },
+        leaves: { label: { position: "bottom", align: "center" } },
+      }],
+    }),
+    hasRelationships: false,
+  };
 }
 
 function AlarmAnalystReportTable(props: ComponentPropsWithoutRef<"table">) {
@@ -1146,27 +1182,31 @@ export const AlarmAnalystCardPanel = memo(function AlarmAnalystCardPanel({
         ) : null}
       </section>
 
-      {topologyChart ? (
-        <section className="alarm-analyst-card">
-          <div className="alarm-analyst-topology-header">
-            <div>
-              <div className="alarm-analyst-card-eyebrow">应用 / 资源拓扑</div>
-              <p className="alarm-analyst-topology-hint">红色节点表示根因资源或已识别的受影响节点</p>
-            </div>
+      <section className="alarm-analyst-card">
+        <div className="alarm-analyst-topology-header">
+          <div>
+            <div className="alarm-analyst-card-eyebrow">应用 / 资源拓扑</div>
+            <p className="alarm-analyst-topology-hint">
+              {topologyChart.hasRelationships
+                ? "红色节点表示根因资源或已识别的受影响节点"
+                : "本次分析未取得可绘制的关系数据"}
+            </p>
+          </div>
+          {topologyChart.hasRelationships ? (
             <span className="alarm-analyst-topology-legend">
               <span className="alarm-analyst-topology-legend-dot" />
               受影响节点
             </span>
-          </div>
-          <div className="alarm-analyst-topology-panel">
-            <DeferredEChartsBlock
-              chart={topologyChart}
-              style={{ height: 360 }}
-              fallbackMinHeight={360}
-            />
-          </div>
-        </section>
-      ) : null}
+          ) : null}
+        </div>
+        <div className="alarm-analyst-topology-panel">
+          <DeferredEChartsBlock
+            chart={topologyChart.chart}
+            style={{ height: topologyChart.hasRelationships ? 360 : 180 }}
+            fallbackMinHeight={topologyChart.hasRelationships ? 360 : 180}
+          />
+        </div>
+      </section>
 
       {display.decisionCards.length ? (
         <section className="alarm-analyst-card alarm-analyst-decision-card">

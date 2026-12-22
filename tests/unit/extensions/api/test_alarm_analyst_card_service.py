@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import json
 import pytest
 
 from qwenpaw.extensions.api.alarm_analyst_card_models import AlarmAnalystCard
 from qwenpaw.extensions.api.alarm_analyst_card_service import (
     build_alarm_analyst_card,
+    build_alarm_analyst_topology,
     extract_display_fields,
     is_alarm_analyst_card_candidate,
 )
@@ -1009,6 +1011,39 @@ def test_extract_topology_payload_still_supports_graph_series() -> None:
 
     assert nodes == [{"id": "a", "name": "A"}, {"id": "b", "name": "B"}]
     assert edges == [{"source": "a", "target": "b"}]
+
+
+def test_alarm_topology_uses_first_layer_and_lldp_without_report_chart() -> None:
+    port = {"_id": "p1", "ci_type": "port", "name": "GE4/0/2",
+            "manage_ip": "192.0.2.1", "snmp_if_name": "GE4/0/2"}
+    lldp = {"_id": "l1", "ci_type": "link", "local_ip": "192.0.2.1",
+            "remote_ip": "192.0.2.2", "snmp_lldp_local_port": "GE4/0/2",
+            "snmp_lldp_remote_port": "GE0/0/1"}
+    blocks = [
+        {"toolName": "cmdb-query__getCiInstance", "outputContent": json.dumps(
+            {"ci": {"_id": "d1", "ci_type": "networkdevice",
+                    "name": "Hj-S7706-1", "manage_ip": "192.0.2.1"}},
+        )},
+        {"toolName": "cmdb-query__getCiRelations",
+         "inputContent": '{"root_id":"d1","level":3}',
+         "outputContent": '{"result": []}' + json.dumps(
+            {"first_layer_lookup": {"root_id": "d1", "level": 1, "status": "ok",
+                                    "response": {"result": [port]}}},
+        )},
+        {"toolName": "cmdb-query__searchCiInstances", "outputContent": json.dumps(
+            [{"type": "text", "text": json.dumps({"result": [lldp]})}],
+        )},
+        {"toolName": "cmdb-query__getCiRelations",
+         "inputContent": '{"root_id":"d1","level":2}',
+         "outputContent": '{"result":[{"_id":"unconfirmed-direct-edge"}]}'},
+    ]
+    topology = build_alarm_analyst_topology("", blocks, root_id="d1")
+
+    assert {"id": "d1", "name": "Hj-S7706-1"} in topology.nodes
+    assert {"source": "d1", "target": "p1", "name": "设备端口"} in topology.edges
+    assert {"source": "p1", "target": "192.0.2.2/GE0/0/1",
+            "name": "LLDP 直连"} in topology.edges
+    assert all(node["id"] != "unconfirmed-direct-edge" for node in topology.nodes)
 
 
 def test_build_alarm_analyst_card_extracts_staged_recommendations() -> None:

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -1760,8 +1761,19 @@ def test_stream_persistence_uses_unified_alarm_card_helper(
         fake_persist,
     )
 
+    tool = {"name": "cmdb-query__getCiRelations", "call_id": "cmdb-1"}
+    chunks = [
+        "data: " + json.dumps({
+            "object": "message", "status": "completed", "type": kind,
+            "content": [{"data": {**tool, **fields}}],
+        })
+        for kind, fields in (
+            ("plugin_call", {"arguments": '{"root_id":"1","level":1}'}),
+            ("plugin_call_output", {"output": '{"result":[{"_id":"2"}]}'}),
+        )
+    ]
     portal_backend._try_persist_analysis_result_from_stream(
-        chunks=["ignored"],
+        chunks=chunks,
         chat_id="chat-1",
         session_id="portal-fault-alarm-abc",
     )
@@ -1769,6 +1781,11 @@ def test_stream_persistence_uses_unified_alarm_card_helper(
     assert [call["message_id"] for call in persisted_calls] == ["assistant-2"]
     assert persisted_calls[0]["session_id"] == "portal-fault-alarm-abc"
     assert persisted_calls[0]["employee_id"] == "fault"
+    assert persisted_calls[0]["process_blocks"] == [{
+        "toolName": "cmdb-query__getCiRelations",
+        "inputContent": '{"root_id":"1","level":1}',
+        "outputContent": '{"result":[{"_id":"2"}]}',
+    }]
 
 
 def test_auto_takeover_filters_delayed_and_exhausted_retries(
@@ -2123,6 +2140,7 @@ def test_build_portal_real_alarm_payload_uses_runtime_text_content() -> None:
 
     assert payload["content_parts"][0].type == "text"
     assert "告警流水号：alarm-1" in payload["content_parts"][0].text
+    assert "CMDB level=1，正向和反向" in payload["content_parts"][0].text
 
 
 def test_inspection_trigger_sessions_route_starts_session_when_runtime_available(
@@ -2240,7 +2258,7 @@ async def test_automatic_alarm_scopes_knowledge_and_mcp_access(
         stream_tokens.append(token)
         assert alarm_knowledge_access.is_active(token) == has_grant
         mcp_scope = driver_patch._automatic_alarm_scope.get()
-        assert bool(mcp_scope and mcp_scope.is_set()) == has_mcp_scope
+        assert bool(mcp_scope and mcp_scope.active.is_set()) == has_mcp_scope
         yield "data: ready\n\n"
 
     async def attach_or_start(chat_id, payload, stream):

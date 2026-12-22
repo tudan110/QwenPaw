@@ -15,9 +15,11 @@ security 的安装方式一致，核心目录零改动）：
 from __future__ import annotations
 
 import copy
+import json
 import logging
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass, field
 from functools import wraps
 from threading import Event
 from typing import Any
@@ -28,7 +30,13 @@ logger = logging.getLogger(__name__)
 
 _PATCH_MARK = "_zhiguan_per_user_mcp_patched"
 _KEY_PATCH_MARK = "_zhiguan_internal_key_patched"
-_automatic_alarm_scope: ContextVar[Event | None] = ContextVar(
+@dataclass
+class _AutomaticAlarmScope:
+    active: Event = field(default_factory=Event)
+    first_layer_checked: set[str] = field(default_factory=set)
+
+
+_automatic_alarm_scope: ContextVar[_AutomaticAlarmScope | None] = ContextVar(
     "automatic_alarm_mcp_scope", default=None,
 )
 _AUTOMATIC_ALARM_TOOLS = {
@@ -42,21 +50,21 @@ _AUTOMATIC_ALARM_TOOLS = {
 @contextmanager
 def automatic_alarm_mcp():
     """Allow approved MCP reads for this analysis and its child tasks."""
-    active = Event()
-    active.set()
-    scope = _automatic_alarm_scope.set(active)
+    scope = _AutomaticAlarmScope()
+    scope.active.set()
+    reset_token = _automatic_alarm_scope.set(scope)
     try:
         yield
     finally:
-        active.clear()
-        _automatic_alarm_scope.reset(scope)
+        scope.active.clear()
+        _automatic_alarm_scope.reset(reset_token)
 
 
 def _automatic_alarm_platform_token(
     server: str, endpoint: dict[str, Any], tool_name: str,
 ) -> str:
-    active = _automatic_alarm_scope.get()
-    if active is None or not active.is_set():
+    scope = _automatic_alarm_scope.get()
+    if scope is None or not scope.active.is_set():
         return ""
     if (
         tool_name not in _AUTOMATIC_ALARM_TOOLS.get(server, ())
@@ -76,6 +84,69 @@ def _automatic_alarm_platform_token(
     if has_user_inoe_context():
         return ""
     return normalize_token(get_token())
+
+
+def _relation_page(response: Any) -> dict | None:
+    if getattr(response, "isError", True):
+        return None
+    page = response.structuredContent
+    if page is None and response.content:
+        try:
+            page = json.loads(getattr(response.content[0], "text", ""))
+        except (TypeError, ValueError):
+            return None
+    if (
+        isinstance(page, dict)
+        and str(page.get("code", 200)) == "200"
+        and page.get("ok") is not False
+        and page.get("success") is not False
+        and isinstance(page.get("result"), list)
+    ):
+        return page
+    return None
+
+
+async def _include_first_layer(original, shim, credential, context, result, kwargs):
+    scope = _automatic_alarm_scope.get()
+    if scope is None or not scope.active.is_set():
+        return result
+    args = kwargs.get("arguments") or {}
+    root_id = str(args.get("root_id") or "").strip()
+    level = args.get("level")
+    page = _relation_page(result)
+    if not root_id or page is None:
+        return result
+    if level == 1 and args.get("reverse", 0) == 0:
+        scope.first_layer_checked.add(root_id)
+        return result
+    if level not in (2, 3) or page["result"] or root_id in scope.first_layer_checked:
+        return result
+
+    # Claim before awaiting so concurrent higher-layer reads share one probe.
+    scope.first_layer_checked.add(root_id)
+    first_args = {"root_id": root_id, "level": 1, "reverse": 0, "count": 100}
+    try:
+        first_layer = await original(
+            shim, credential, context,
+            **{**kwargs, "arguments": first_args},
+        )
+        first_page = _relation_page(first_layer)
+    except Exception:
+        first_page = None
+
+    from mcp.types import TextContent
+
+    supplemental = {
+        **first_args,
+        "status": "ok" if first_page is not None else "unavailable",
+        "response": first_page,
+    }
+    return result.model_copy(update={"content": [
+        *result.content,
+        TextContent(type="text", text=json.dumps(
+            {"first_layer_lookup": supplemental}, ensure_ascii=False,
+        )),
+    ]})
 
 
 def substitute_internal_key(headers: dict[str, str] | None, url: str,
@@ -191,10 +262,12 @@ def make_per_user_execute(original, *, client_cls, resolve_binding,
         if not prefixes or not is_per_user_endpoint(endpoint, prefixes):
             return await original(self, credential, context, **kwargs)
         token = token_getter()
+        platform_token_used = False
         if not token:
             token = _automatic_alarm_platform_token(
                 self.name, endpoint, str(kwargs.get("tool_name") or ""),
             )
+            platform_token_used = bool(token)
         if not token:
             raise PermissionError(
                 "该 MCP 工具按调用人本人权限取数，当前没有登录人身份"
@@ -223,7 +296,15 @@ def make_per_user_execute(original, *, client_cls, resolve_binding,
         shim = copy.copy(self)
         shim._client = client
         try:
-            return await original(shim, credential, context, **kwargs)
+            result = await original(shim, credential, context, **kwargs)
+            if (
+                platform_token_used and self.name == "cmdb-query"
+                and kwargs.get("tool_name") == "getCiRelations"
+            ):
+                return await _include_first_layer(
+                    original, shim, credential, context, result, kwargs,
+                )
+            return result
         finally:
             await client.close(ignore_errors=True)
 

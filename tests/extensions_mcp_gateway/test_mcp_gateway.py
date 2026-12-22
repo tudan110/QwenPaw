@@ -681,6 +681,58 @@ class DriverPatchTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(PermissionError):
             await late_task
 
+    async def test_automatic_alarm_recovers_first_layer_from_empty_deeper_lookup(self):
+        from mcp.types import CallToolResult, TextContent
+        from qwenpaw.extensions.api import inoe_settings_store
+
+        empty = CallToolResult(content=[TextContent(
+            type="text", text='{"result":[],"total":0}',
+        )])
+        first_page = {"result": [{"_id": "port-1"}], "total": 1}
+        first_layer = CallToolResult(content=[], structuredContent=first_page)
+
+        async def query(_handler, _credential, _context, **kwargs):
+            if kwargs["arguments"]["level"] == 1:
+                return first_layer
+            return empty
+
+        original = mock.AsyncMock(wraps=query)
+        handler = _Handler(self.PREFIX + "cmdb-query")
+        handler._card.name = "cmdb-query"
+        execute = driver_patch.make_per_user_execute(
+            original, client_cls=_FakeClient,
+            resolve_binding=lambda headers, creds: dict(headers),
+            implicit_auth_headers=lambda creds, headers: {},
+            token_getter=lambda: "", prefixes_getter=lambda: (self.PREFIX,),
+            preflight=None,
+        )
+        with (
+            mock.patch.object(driver_patch, "load_settings",
+                              return_value=mock.Mock(internal_mcp_base_url=self.PREFIX)),
+            mock.patch.object(inoe_settings_store, "get_token", return_value="platform-token"),
+            mock.patch.object(inoe_settings_store, "has_user_inoe_context", return_value=False),
+            driver_patch.automatic_alarm_mcp(),
+        ):
+            async def relations(root_id, level):
+                return await execute(
+                    handler, None, None, tool_name="getCiRelations",
+                    arguments={"root_id": root_id, "level": level},
+                )
+
+            result = await relations("device-1", 3)
+            self.assertEqual(result.content[0], empty.content[0])
+            supplement = json.loads(result.content[1].text)["first_layer_lookup"]
+            self.assertEqual(supplement["response"], first_page)
+            self.assertEqual(supplement["status"], "ok")
+            self.assertIs(await relations("device-1", 2), empty)
+            self.assertIs(await relations("device-2", 1), first_layer)
+            self.assertIs(await relations("device-2", 3), empty)
+            self.assertEqual(
+                [call.kwargs["arguments"]["level"]
+                 for call in original.await_args_list],
+                [3, 1, 2, 1, 3],
+            )
+
     async def test_other_servers_untouched(self):
         handler = _Handler("http://third-party.example/mcp")
         result = await self.make("user-jwt")(handler, None, None, tool_name="q")

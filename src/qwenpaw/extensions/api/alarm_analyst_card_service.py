@@ -177,8 +177,9 @@ def build_alarm_analyst_card(
     if not has_conclusion:
         status = "unknown"
     applications, resources, blast_radius_text = _extract_impact_entities(impact_section or report_text)
-    nodes, edges = _extract_topology_payload(process_blocks)
-    highlighted_node_ids = [item for item in (resource_id, resource_name) if item]
+    topology = build_alarm_analyst_topology(
+        report_text, process_blocks, root_id=resource_id, root_name=resource_name,
+    )
     recommendations = _extract_recommendations(recommendation_section or report_text)
     manual_guide = _manual_guide_from_cmdb_tools(
         process_blocks, root_id=resource_id, root_name=resource_name,
@@ -187,8 +188,8 @@ def build_alarm_analyst_card(
         evidence_section=evidence_section,
         conclusion=conclusion,
         blast_radius_text=blast_radius_text,
-        topology_nodes=nodes,
-        topology_edges=edges,
+        topology_nodes=topology.nodes,
+        topology_edges=topology.edges,
     )
     workorder_proposal = _build_workorder_proposal(
         message_id=str(message_id or "").strip(),
@@ -239,11 +240,7 @@ def build_alarm_analyst_card(
             affected_resources=resources,
             blast_radius_text=blast_radius_text or None,
         ),
-        topology=AlarmAnalystCardTopology(
-            nodes=nodes,
-            edges=edges,
-            highlighted_node_ids=highlighted_node_ids,
-        ),
+        topology=topology,
         recommendations=recommendations,
         evidence=evidence,
         manual_guide=manual_guide,
@@ -1303,6 +1300,141 @@ def _detect_evidence_kind(text: str) -> str:
     return "tool"
 
 
+def build_alarm_analyst_topology(
+    report: str,
+    process_blocks: Iterable[dict[str, Any] | AlarmAnalystCardProcessBlock],
+    *,
+    root_id: str = "",
+    root_name: str = "",
+) -> AlarmAnalystCardTopology:
+    blocks = list(process_blocks)
+    nodes, edges = _extract_topology_payload(
+        [*blocks, {"outputContent": report}],
+    )
+    if not edges:
+        cmdb_nodes, cmdb_edges = _cmdb_topology(
+            blocks, root_id=root_id, root_name=root_name,
+        )
+        if cmdb_edges:
+            nodes, edges = cmdb_nodes, cmdb_edges
+    return AlarmAnalystCardTopology(
+        nodes=nodes,
+        edges=edges,
+        highlighted_node_ids=[item for item in (root_id, root_name) if item],
+    )
+
+
+def _cmdb_topology(
+    blocks: Iterable[dict[str, Any] | AlarmAnalystCardProcessBlock],
+    *,
+    root_id: str,
+    root_name: str,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Draw only relationships evidenced by a first-layer query or LLDP."""
+    records: dict[str, dict[str, Any]] = {}
+    direct: list[tuple[str, str]] = []
+    for block in blocks:
+        name = _get_block_value(block, "tool_name", "toolName")
+        if name not in {
+            "cmdb-query__getCiRelations", "cmdb-query__getCiInstance",
+            "cmdb-query__searchCiInstances",
+        }:
+            continue
+        args = next(iter(_iter_json_payloads(
+            _get_block_value(block, "input_content", "inputContent") or "",
+        )), {})
+        output = _get_block_value(block, "output_content", "outputContent") or ""
+        for payload in _iter_cmdb_topology_payloads(output):
+            if payload.get("isError") or str(payload.get("code", 200)) != "200":
+                continue
+            query = args
+            lookup = payload.get("first_layer_lookup")
+            if isinstance(lookup, dict):
+                response = lookup.get("response")
+                if lookup.get("status") != "ok" or not isinstance(response, dict):
+                    continue
+                query, payload = lookup, response
+            result = payload.get("result")
+            rows = result if isinstance(result, list) else [
+                payload.get("ci") or result,
+            ]
+            for row in rows:
+                if not isinstance(row, dict) or not row.get("_id"):
+                    continue
+                ci_id = str(row["_id"])
+                records.setdefault(ci_id, {}).update(row)
+                if (
+                    name == "cmdb-query__getCiRelations"
+                    and str(query.get("level")) == "1" and query.get("root_id")
+                ):
+                    relation_root = str(query["root_id"])
+                    direct.append(
+                        (ci_id, relation_root) if str(query.get("reverse")) == "1"
+                        else (relation_root, ci_id),
+                    )
+
+    nodes: dict[str, dict[str, Any]] = {}
+    edges: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def add_edge(source: str, target: str, label: str) -> None:
+        if source == target:
+            return
+        for ci_id in (source, target):
+            name = records.get(ci_id, {}).get("name")
+            nodes.setdefault(ci_id, {
+                "id": ci_id,
+                "name": str(name or (root_name if ci_id == root_id else "") or ci_id),
+            })
+        edges[source, target] = {"source": source, "target": target, "name": label}
+
+    for source, target in direct:
+        add_edge(source, target, "CMDB 直接关联")
+
+    devices = {
+        str(row["manage_ip"]): ci_id for ci_id, row in records.items()
+        if row.get("ci_type") == "networkdevice" and row.get("manage_ip")
+    }
+    ports = {
+        (str(row["manage_ip"]), str(row["snmp_if_name"])): ci_id
+        for ci_id, row in records.items()
+        if row.get("ci_type") == "port" and row.get("manage_ip") and row.get("snmp_if_name")
+    }
+    root_ip = str(records.get(root_id, {}).get("manage_ip") or "")
+    for link in list(records.values()):
+        if link.get("ci_type") != "link":
+            continue
+        endpoints = [
+            (str(link.get(f"{side}_ip") or ""), str(link.get(f"snmp_lldp_{side}_port") or ""))
+            for side in ("local", "remote")
+        ]
+        if not all(ip and port for ip, port in endpoints):
+            continue
+        if root_ip and all(ip != root_ip for ip, _ in endpoints):
+            continue
+        port_ids = []
+        for ip, port in endpoints:
+            port_id = ports.get((ip, port), f"{ip}/{port}")
+            port_ids.append(port_id)
+            records.setdefault(port_id, {"name": port})
+            device = devices.get(ip, ip)
+            records.setdefault(device, {"name": ip})
+            add_edge(device, port_id, "设备端口")
+        add_edge(*port_ids, "LLDP 直连")
+    return list(nodes.values()), list(edges.values())
+
+
+def _iter_cmdb_topology_payloads(text: str) -> Iterable[dict[str, Any]]:
+    for payload in _iter_json_payloads(text):
+        rows = payload.get("result")
+        if isinstance(rows, list) and rows and all(
+            isinstance(row, dict) and row.get("type") == "text" for row in rows
+        ):
+            for row in rows:
+                yield from _iter_json_payloads(row.get("text") or "")
+        else:
+            yield payload
+
+
 def _extract_topology_payload(
     process_blocks: Iterable[dict[str, Any] | AlarmAnalystCardProcessBlock],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -1325,7 +1457,8 @@ def _extract_topology_payload(
                     continue
                 nodes = series.get("data") if isinstance(series.get("data"), list) else []
                 edges = series.get("links") if isinstance(series.get("links"), list) else []
-                return list(nodes), list(edges)
+                if nodes:
+                    return list(nodes), list(edges)
     return [], []
 
 
@@ -1379,19 +1512,23 @@ def _iter_json_payloads(text: str) -> Iterable[dict[str, Any]]:
         return []
 
     candidates = []
-    candidates.extend(match.group(1).strip() for match in re.finditer(r"```(?:json)?\s*([\s\S]*?)```", stripped, flags=re.IGNORECASE))
+    candidates.extend(match.group(1).strip() for match in re.finditer(r"```(?:json|echarts)?\s*([\s\S]*?)```", stripped, flags=re.IGNORECASE))
     candidates.append(stripped)
 
     payloads: list[dict[str, Any]] = []
     for candidate in candidates:
-        try:
-            parsed = json.loads(candidate)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(parsed, dict):
-            payloads.append(parsed)
-        elif isinstance(parsed, list):
-            payloads.append({"result": parsed})
+        # Streaming can join adjacent JSON text blocks in a single output.
+        decoder = json.JSONDecoder()
+        while candidate:
+            try:
+                parsed, end = decoder.raw_decode(candidate)
+            except json.JSONDecodeError:
+                break
+            if isinstance(parsed, dict):
+                payloads.append(parsed)
+            elif isinstance(parsed, list):
+                payloads.append({"result": parsed})
+            candidate = candidate[end:].lstrip()
     return payloads
 
 
